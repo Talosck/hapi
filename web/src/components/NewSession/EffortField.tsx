@@ -17,6 +17,8 @@ export type EffortFieldProps = {
     isDisabled: boolean
     /** Model-dependent launch-effort options (Grok). */
     grokOptions?: Array<{ value: string; label: string }>
+    /** Launch-effort options for the selected agy model. */
+    agyOptions?: Array<{ value: string; label: string }>
     /** ACP thinking-effort options (MiniMax Code). */
     mcodeOptions?: Array<{ value: string; label: string }>
     /** Launch-effort options the selected Claude model accepts; undefined = every level. */
@@ -51,7 +53,10 @@ export function EffortField(props: EffortFieldProps) {
     const isReasoningEffort = props.agent === 'codex' || props.agent === 'opencode'
 
     let options: Array<{ value: string; label: string }>
-    if (props.agent === 'grok') {
+    if (props.agent === 'agy') {
+        if (!props.agyOptions?.length) return null
+        options = [{ value: 'auto', label: t('newSession.model.default') }, ...props.agyOptions]
+    } else if (props.agent === 'grok') {
         options = props.grokOptions ?? GROK_EFFORT_OPTIONS
     } else if (props.agent === 'mcode') {
         options = [
