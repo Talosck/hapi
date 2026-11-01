@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary } from '@/types/api'
-import type { CodexCollaborationMode, GrokPermissionMode, PermissionMode, CopilotAgentMode } from '@hapi/protocol'
-import { getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel } from '@hapi/protocol'
+import { CREATABLE_AGENT_FLAVORS, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel } from '@hapi/protocol'
+import type { AgentAvailabilityEntry, CodexCollaborationMode, GrokPermissionMode, PermissionMode, CopilotAgentMode } from '@hapi/protocol'
 import { codexModelAdvertisesFastTier } from '@/components/AssistantChat/codexFastMode'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useMachinePathsExists } from '@/hooks/useMachinePathsExists'
@@ -115,9 +115,6 @@ export function NewSession(props: {
     const [suppressSuggestions, setSuppressSuggestions] = useState(false)
     const [isDirectoryFocused, setIsDirectoryFocused] = useState(false)
     const [agent, setAgent] = useState<AgentType>(loadPreferredAgent)
-    // The agent the user came for. It is the one whose absence is worth
-    // explaining even when the reason is plain "not installed".
-    const [preferredAgent] = useState<AgentType>(loadPreferredAgent)
     // Snapshot taken once at mount, before any savePreferredAgent() call this
     // component makes can overwrite the stored agent. savePreferredAgent()
     // runs on every agent change (below), so reading loadPreferredAgent()
@@ -324,25 +321,24 @@ export function NewSession(props: {
         api: props.api,
         machineId,
     })
+    const agentOptions = useMemo<AgentAvailabilityEntry[]>(() => {
+        if (!machineId || agentAvailability.isLoading || agentAvailability.error) return []
+
+        const availabilityByAgent = new Map(
+            agentAvailability.agents.map((entry) => [entry.agent, entry])
+        )
+        return CREATABLE_AGENT_FLAVORS
+            .map((agentFlavor) => availabilityByAgent.get(agentFlavor) ?? {
+                agent: agentFlavor,
+                available: false,
+                reason: 'not_found' as const,
+            })
+    }, [agentAvailability.agents, agentAvailability.error, agentAvailability.isLoading, machineId])
     const availableAgents = useMemo(
-        () => agentAvailability.agents
-            .filter((entry) => entry.available && entry.agent !== 'gemini')
+        () => agentOptions
+            .filter((entry) => entry.available)
             .map((entry) => entry.agent as AgentType),
-        [agentAvailability.agents]
-    )
-    // The agents that are on the machine but cannot be used. They are not
-    // offered, but the reason is shown - "MiniMax Code is missing" and
-    // "MiniMax Code is not signed in" lead to different actions.
-    //
-    // Only the interesting ones are listed: an agent that is there but cannot
-    // run, and the agent the user came for. A machine without half the agents
-    // installed would otherwise list every one of them as missing.
-    const unavailableAgents = useMemo(
-        () => agentAvailability.agents
-            .filter((entry) => !entry.available && entry.agent !== 'gemini')
-            .filter((entry) => entry.reason !== 'not_found' || entry.agent === preferredAgent)
-            .map((entry) => ({ agent: entry.agent as AgentType, reason: entry.reason })),
-        [agentAvailability.agents, preferredAgent]
+        [agentOptions]
     )
     const selectedAgentAvailable = availableAgents.includes(agent)
 
@@ -2161,8 +2157,7 @@ export function NewSession(props: {
             />
             <AgentSelector
                 agent={agent}
-                agents={availableAgents}
-                unavailableAgents={unavailableAgents}
+                agents={agentOptions}
                 isDisabled={isFormDisabled || agentAvailability.isLoading || Boolean(agentAvailability.error)}
                 onAgentChange={handleAgentChange}
             />

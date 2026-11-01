@@ -1,23 +1,77 @@
+import { useState } from 'react'
 import { getFlavorLabel } from '@hapi/protocol'
-import type { AgentAvailabilityReason } from '@hapi/protocol'
+import type { AgentAvailabilityEntry, AgentAvailabilityReason } from '@hapi/protocol'
 import type { AgentType } from './types'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { useTranslation } from '@/lib/use-translation'
 
-export type UnavailableAgent = {
-    agent: AgentType
-    reason?: AgentAvailabilityReason
+function ChevronIcon(props: { expanded: boolean }) {
+    return (
+        <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`h-3.5 w-3.5 transition-transform ${props.expanded ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+        >
+            <path d="m6 9 6 6 6-6" />
+        </svg>
+    )
+}
+
+/** The reason an agent cannot be used, in the language of the client. */
+function unavailableReasonLabel(
+    reason: AgentAvailabilityReason | undefined,
+    t: (key: string) => string,
+): string {
+    if (reason === 'invalid_configuration') return t('newSession.agentUnavailableReason.invalidConfiguration')
+    if (reason === 'not_signed_in') return t('newSession.agentUnavailableReason.notSignedIn')
+    return t('newSession.agentUnavailableReason.notFound')
 }
 
 export function AgentSelector(props: {
     agent: AgentType
-    agents: readonly AgentType[]
-    /** The agents that are on the machine but cannot be used, and why. */
-    unavailableAgents?: readonly UnavailableAgent[]
+    agents: readonly Pick<AgentAvailabilityEntry, 'agent' | 'available' | 'reason'>[]
     isDisabled: boolean
     onAgentChange: (value: AgentType) => void
 }) {
     const { t } = useTranslation()
+    const [showUnavailableAgents, setShowUnavailableAgents] = useState(false)
+    const availableAgents = props.agents.filter((entry) => entry.available)
+    const unavailableAgents = props.agents.filter((entry) => !entry.available)
+    const visibleUnavailableAgents = showUnavailableAgents ? unavailableAgents : []
+
+    const renderAgent = (entry: Pick<AgentAvailabilityEntry, 'agent' | 'available' | 'reason'>) => {
+        const unavailableReason = entry.available ? null : unavailableReasonLabel(entry.reason, t)
+        const label = getFlavorLabel(entry.agent)
+
+        return (
+            <label
+                key={entry.agent}
+                className={`flex items-center gap-1.5 ${entry.available ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}`}
+                title={unavailableReason ?? undefined}
+            >
+                <input
+                    type="radio"
+                    name="agent"
+                    value={entry.agent}
+                    checked={props.agent === entry.agent}
+                    onChange={() => props.onAgentChange(entry.agent as AgentType)}
+                    disabled={props.isDisabled || !entry.available}
+                    aria-label={unavailableReason ? `${label} (${unavailableReason})` : label}
+                    className="accent-[var(--app-link)]"
+                />
+                <AgentFlavorIcon flavor={entry.agent} className="h-4 w-4 shrink-0" />
+                <span className="text-sm">{label}</span>
+                {unavailableReason ? (
+                    <span className="text-xs text-[var(--app-hint)]">({unavailableReason})</span>
+                ) : null}
+            </label>
+        )
+    }
 
     return (
         <div className="flex flex-col gap-1.5 px-3 py-3">
@@ -25,49 +79,22 @@ export function AgentSelector(props: {
                 {t('newSession.agent')}
             </label>
             <div className="flex flex-wrap gap-x-3 gap-y-2">
-                {props.agents.map((agentType) => (
-                    <label
-                        key={agentType}
-                        className="flex items-center gap-1.5 cursor-pointer"
+                {availableAgents.map(renderAgent)}
+                {unavailableAgents.length > 0 ? (
+                    <button
+                        type="button"
+                        aria-expanded={showUnavailableAgents}
+                        onClick={() => setShowUnavailableAgents((expanded) => !expanded)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--app-border)] px-2 py-1 text-xs text-[var(--app-link)] transition-colors hover:bg-[var(--app-subtle-bg)]"
                     >
-                        <input
-                            type="radio"
-                            name="agent"
-                            value={agentType}
-                            checked={props.agent === agentType}
-                            onChange={() => props.onAgentChange(agentType)}
-                            disabled={props.isDisabled}
-                            className="accent-[var(--app-link)]"
-                        />
-                        <AgentFlavorIcon flavor={agentType} className="h-4 w-4 shrink-0" />
-                        <span className="text-sm">{getFlavorLabel(agentType)}</span>
-                    </label>
-                ))}
+                        <ChevronIcon expanded={showUnavailableAgents} />
+                        {showUnavailableAgents
+                            ? t('newSession.hideOtherAgents')
+                            : t('newSession.moreAgents')}
+                    </button>
+                ) : null}
+                {visibleUnavailableAgents.map(renderAgent)}
             </div>
-            {props.unavailableAgents && props.unavailableAgents.length > 0 ? (
-                // An agent that is missing is the reason a user cannot pick it.
-                // Without the reason, the list just looks short.
-                <div className="flex flex-col gap-0.5 text-xs text-[var(--app-hint)]">
-                    {props.unavailableAgents.map((entry) => (
-                        <div key={entry.agent} className="flex items-center gap-1.5">
-                            <AgentFlavorIcon flavor={entry.agent} className="h-3.5 w-3.5 shrink-0 opacity-50" />
-                            <span>
-                                {getFlavorLabel(entry.agent)}: {unavailableReasonLabel(entry.reason, t)}
-                            </span>
-                        </div>
-                    ))}
-                </div>
-            ) : null}
         </div>
     )
-}
-
-/** The reason an agent cannot be used, in the language of the client. */
-export function unavailableReasonLabel(
-    reason: AgentAvailabilityReason | undefined,
-    t: (key: string) => string,
-): string {
-    if (reason === 'not_signed_in') return t('newSession.agentUnavailable.notSignedIn')
-    if (reason === 'invalid_configuration') return t('newSession.agentUnavailable.invalidConfiguration')
-    return t('newSession.agentUnavailable.notFound')
 }
