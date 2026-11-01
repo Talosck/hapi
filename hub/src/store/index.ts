@@ -50,8 +50,12 @@ export {
 /** Current schema version.
  *
  *  Exported so the offline maintenance scripts can tell a current database
- *  apart from one that is too old or too new for them to touch. */
-export const SCHEMA_VERSION: number = 30
+ *  apart from one that is too old or too new for them to touch.
+ *
+ *  V30 added the message stream key (this branch), V31 the read-state
+ *  revisions (upstream). Both branches claimed V30 for themselves, so the
+ *  merge keeps V30 as the stream key and moves the read state to V31. */
+export const SCHEMA_VERSION: number = 31
 const REQUIRED_TABLES = [
     'sessions',
     'machines',
@@ -399,6 +403,7 @@ export class Store {
             27: () => this.migrateFromV27ToV28(),
             28: () => this.migrateFromV28ToV29(),
             29: () => this.migrateFromV29ToV30(),
+            30: () => this.migrateFromV30ToV31(),
         })
 
         if (currentVersion === 0) {
@@ -454,6 +459,10 @@ export class Store {
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 last_user_message_at INTEGER,
+                content_revision INTEGER NOT NULL DEFAULT 0,
+                read_revision INTEGER NOT NULL DEFAULT 0,
+                read_state_version INTEGER NOT NULL DEFAULT 0,
+                manual_unread INTEGER NOT NULL DEFAULT 0,
                 metadata TEXT,
                 metadata_version INTEGER DEFAULT 1,
                 agent_state TEXT,
@@ -491,6 +500,7 @@ export class Store {
             CREATE INDEX IF NOT EXISTS idx_machines_namespace ON machines(namespace);
 
             CREATE TABLE IF NOT EXISTS messages (
+                content_revision INTEGER NOT NULL DEFAULT 0,
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
                 content TEXT NOT NULL,
@@ -1254,6 +1264,39 @@ export class Store {
     private getMessageColumnNames(): Set<string> {
         const rows = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
         return new Set(rows.map((row) => row.name))
+    }
+
+    /**
+     * Read-state revisions for the unread counters.
+     *
+     *  Upstream shipped these columns as its own V30; this branch used V30
+     *  for the message stream key, so they move to V31 here. A database that
+     *  came from upstream already has the columns and skips them.
+     *
+     *  Historical rows start at zero: upgrading never marks the backlog
+     *  unread.
+     */
+    private migrateFromV30ToV31(): void {
+        const columns = this.getSessionColumnNames()
+        for (const name of ['content_revision', 'read_revision', 'read_state_version', 'manual_unread']) {
+            if (columns.size > 0 && !columns.has(name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`)
+        }
+        const messageColumns = this.getMessageColumnNames()
+        if (messageColumns.size > 0 && !messageColumns.has('content_revision')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0')
+        }
+        // A database that came from upstream never had the stream key, so it
+        // arrives here without the column this branch expects. Adding it is
+        // idempotent: a database that already has it keeps the rows it wrote.
+        const streamColumns = this.getMessageColumnNames()
+        if (streamColumns.size > 0 && !streamColumns.has('stream_key')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
+        }
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
+                ON messages(session_id, stream_key)
+                WHERE stream_key IS NOT NULL;
+        `)
     }
 
     private getUserVersion(): number {

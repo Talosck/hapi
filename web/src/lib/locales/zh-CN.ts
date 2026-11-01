@@ -82,7 +82,7 @@ export default {
   'sessions.toolbar.more': '更多会话列表操作',
   'sessions.markAllRead.button': '全部标为已读（{count}）',
   'sessions.markAllRead.title': '全部标为已读？',
-  'sessions.markAllRead.description': '这会将当前设备上的 {count} 个未读会话标记为已读。',
+  'sessions.markAllRead.description': '将 {count} 个未读会话在各设备上标为已读。',
   'sessions.markAllRead.confirm': '确定',
   'sessions.markAllRead.confirming': '标记中…',
   'sessions.timeFilter.label': '按最后活动时间筛选会话',
@@ -310,6 +310,8 @@ export default {
   'session.action.delete': '删除',
   'session.action.copy': '复制',
   'session.action.copyReference': '复制引用',
+  'session.action.fork': '分叉会话',
+  'session.action.forkRunning': '当前轮次完成后才能分叉此会话。',
 
   // Dialogs
   'dialog.uri.title': '打开此链接？',
@@ -338,6 +340,10 @@ export default {
   'dialog.archive.error': '归档尚未确认完成',
 
   'dialog.reopen.errorTitle': '无法重新打开会话',
+  'dialog.sessionFork.title': '分叉会话',
+  'dialog.sessionFork.description': '从最新完成进度创建新会话？当前会话不会被修改。',
+  'dialog.sessionFork.confirm': '确定',
+  'dialog.sessionFork.confirming': '分叉中…',
   'dialog.reopen.dismiss': '关闭',
 
   'dialog.delete.title': '删除会话',

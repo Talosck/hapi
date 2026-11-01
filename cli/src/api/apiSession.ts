@@ -1245,6 +1245,7 @@ export class ApiSessionClient extends EventEmitter {
         type: 'compact-summary'
         summary: string
         tokensBefore?: number
+        tokensAfter?: number
         estimatedTokensAfter?: number
     } | {
         // Live delegation tree of the session (MiniMax Code reports its
@@ -1276,7 +1277,7 @@ export class ApiSessionClient extends EventEmitter {
         // unnoticed.
         type: 'background-task-snapshot'
         tasks: BackgroundTaskRecord[]
-    }, id?: string): void {
+    }, id?: string, options?: { localId: string }): void {
         const content = {
             role: 'agent',
             content: {
@@ -1289,7 +1290,8 @@ export class ApiSessionClient extends EventEmitter {
         this.emitOrQueue(() => {
             this.socket.emit('message', {
                 sid: this.sessionId,
-                message: content
+                message: content,
+                ...(options?.localId ? { localId: options.localId } : {})
             })
         }, LOSSLESS_SESSION_EVENT_TYPES.has(event.type) ? 'lossless' : 'droppable')
     }

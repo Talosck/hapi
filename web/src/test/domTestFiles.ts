@@ -32,6 +32,7 @@ export const DOM_TEST_FILES = [
     'src/hooks/useComposerEnterBehavior.test.ts',
     'src/hooks/useComposerToolbarLayout.test.ts',
     'src/hooks/useDictation.test.ts',
+    'src/hooks/useDelayedFlag.test.ts',
     'src/hooks/useDocumentVisibility.test.ts',
     'src/hooks/useDragOver.test.ts',
     'src/hooks/useFontScale.test.ts',

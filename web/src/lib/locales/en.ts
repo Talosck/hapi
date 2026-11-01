@@ -82,7 +82,7 @@ export default {
   'sessions.toolbar.more': 'More session list actions',
   'sessions.markAllRead.button': 'Mark all as read ({count})',
   'sessions.markAllRead.title': 'Mark all as read?',
-  'sessions.markAllRead.description': 'This will mark {count} unread sessions as read on this device.',
+  'sessions.markAllRead.description': 'This will mark {count} unread sessions as read across your devices.',
   'sessions.markAllRead.confirm': 'Confirm',
   'sessions.markAllRead.confirming': 'Marking as read…',
   'sessions.timeFilter.label': 'Filter sessions by last activity',
@@ -310,6 +310,8 @@ export default {
   'session.action.delete': 'Delete',
   'session.action.copy': 'Copy',
   'session.action.copyReference': 'Copy reference',
+  'session.action.fork': 'Fork session',
+  'session.action.forkRunning': 'Wait for the current turn to finish before forking this session.',
 
   // Dialogs
   'dialog.uri.title': 'Open this link?',
@@ -336,6 +338,10 @@ export default {
   'dialog.archive.cleanupDescription': 'Session disconnected. Confirming archive and background cleanup. You can close this window; archiving will continue.',
   'dialog.archive.error': 'Archive could not be confirmed',
   'dialog.reopen.errorTitle': 'Could not reopen session',
+  'dialog.sessionFork.title': 'Fork session',
+  'dialog.sessionFork.description': 'Create a new session from the latest completed point? The current session will not be changed.',
+  'dialog.sessionFork.confirm': 'Confirm',
+  'dialog.sessionFork.confirming': 'Forking…',
   'dialog.reopen.dismiss': 'Dismiss',
   'dialog.delete.title': 'Delete Session',
   'dialog.delete.description': 'Are you sure you want to delete "{name}"? This action cannot be undone.',

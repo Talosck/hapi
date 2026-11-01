@@ -1,6 +1,27 @@
 import type { AgentState, Metadata, Session, TodoItem, WorktreeMetadata } from './schemas'
+import type { SessionReadState } from './sessionReadState'
+import type { ConversationHistoryCapabilities } from './conversationHistory'
 import { isKnownFlavor } from './flavors'
 import type { AgentFlavor } from './modes'
+
+export type ForkSessionSummary = {
+    text: string
+    updatedAt: number
+}
+
+/** Seed a fork's generated/native title without claiming manual-name ownership. */
+export function buildForkSessionSummary(
+    metadata: { name?: string; summary?: { text?: string } | null } | null | undefined,
+    updatedAt: number = Date.now()
+): ForkSessionSummary | undefined {
+    const sourceTitle = metadata?.name?.trim() || metadata?.summary?.text?.trim()
+    if (!sourceTitle) return undefined
+
+    return {
+        text: `Fork: ${sourceTitle}`,
+        updatedAt
+    }
+}
 
 export type PendingRequestKind = 'permission' | 'input'
 
@@ -40,15 +61,19 @@ export type SessionSummaryMetadata = {
     path: string
     machineId?: string
     summary?: { text: string }
+    promptTitle?: string
     flavor?: string | null
     worktree?: WorktreeMetadata
     agentSessionId?: string
     lifecycleState?: string
+    conversationHistory?: ConversationHistoryCapabilities
     /** Loopback MCP URL when session CLI happy server is running (#956). */
     hapiMcpUrl?: string
 }
 
 export type SessionSummary = {
+    contentRevision?: number
+    readState?: SessionReadState
     hasConversationContent?: boolean
     id: string
     active: boolean
@@ -205,10 +230,12 @@ export function toSessionSummaryMetadata(metadata: Metadata | null | undefined):
         path: metadata.path,
         machineId: metadata.machineId ?? undefined,
         summary: metadata.summary ? { text: metadata.summary.text } : undefined,
+        promptTitle: metadata.promptTitle,
         flavor: metadata.flavor ?? null,
         worktree: metadata.worktree,
         agentSessionId: getSummaryAgentSessionId(metadata),
         lifecycleState: metadata.lifecycleState,
+        conversationHistory: metadata.capabilities?.conversationHistory,
         hapiMcpUrl: metadata.hapiMcpUrl ?? undefined
     }
 }
@@ -221,6 +248,8 @@ export function toSessionSummary(session: Session): SessionSummary {
         thinking: session.thinking,
         activeAt: session.activeAt,
         updatedAt: session.updatedAt,
+        contentRevision: session.contentRevision,
+        readState: session.readState,
         createdAt: session.createdAt,
         lastUserMessageAt: session.lastUserMessageAt,
         pinned: session.pinned ?? false,
