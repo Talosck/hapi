@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 
-import { getMessageStreamKey, hasUnreadMessageContent, getLiveReasoningStreamId } from '@hapi/protocol/messages'
+import { getMessageStreamKey, hasUnreadMessageContent } from '@hapi/protocol/messages'
 
 import type { StoredMessage } from './types'
 import { decodeMessageContent, encodeMessageContent, truncateOversizedMessageContent } from './contentCodec'

@@ -1297,6 +1297,16 @@ export class Store {
                 ON messages(session_id, stream_key)
                 WHERE stream_key IS NOT NULL;
         `)
+        // Rebuild the messages indexes from the table contents. A database
+        // that came from upstream never ran the V29->V30 step, so it never
+        // got its REINDEX. A long-lived database can end up with an index
+        // that disagrees with its table ("row N missing from index ..." in
+        // PRAGMA integrity_check) after enough churn — every row is still
+        // there, only the index is stale. The hub deletes superseded
+        // snapshots from this table, so a stale index would turn an ordinary
+        // delete into SQLITE_CORRUPT_INDEX.
+        // REINDEX is idempotent and touches no row.
+        this.db.exec('REINDEX messages')
     }
 
     private getUserVersion(): number {
