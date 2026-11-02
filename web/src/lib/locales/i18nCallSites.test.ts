@@ -35,8 +35,13 @@ function sourceFiles(dir: string): string[] {
 /** The literal keys of every `t('...')` / `t("...")` call in a file. */
 function literalKeysIn(source: string): string[] {
     const keys: string[] = []
+    // A key built at runtime (`t('sessions.search.scope.' + mode)`) starts
+    // with a literal, but that literal is only the prefix of the real key.
+    // The prefix is not a key of its own, so it must not be reported as a
+    // missing one - the runtime key is the caller's business.
+    const withoutDynamic = source.replace(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1\s*\+/g, '')
     const pattern = /\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g
-    for (const match of source.matchAll(pattern)) {
+    for (const match of withoutDynamic.matchAll(pattern)) {
         keys.push(match[2])
     }
     return keys

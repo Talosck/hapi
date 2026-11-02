@@ -124,7 +124,7 @@ type AcpInitializeResult = {
     agentCapabilities?: {
         loadSession?: boolean;
         promptCapabilities?: unknown;
-        sessionCapabilities?: unknown;
+        sessionCapabilities?: Record<string, unknown>;
     };
 };
 
@@ -378,7 +378,9 @@ export class AcpSdkBackend implements AgentBackend {
                 ? {
                     loadSession: response.agentCapabilities.loadSession === true,
                     promptCapabilities: response.agentCapabilities.promptCapabilities,
-                    sessionCapabilities: response.agentCapabilities.sessionCapabilities
+                    sessionCapabilities: isObject(response.agentCapabilities.sessionCapabilities)
+                        ? response.agentCapabilities.sessionCapabilities
+                        : undefined
                 }
                 : undefined
         };

@@ -58,6 +58,7 @@ export type {
     ClaudeModelsResponse,
     MachinesResponse,
     MessagesAroundResponse,
+    MessageContextResponse,
     MessagesResponse,
     OpencodeModelsResponse,
     OpencodeModelSummary,
@@ -69,10 +70,13 @@ export type {
     SlashCommand,
     SlashCommandsResponse,
     SessionResponse,
+    SessionContentMatch,
+    SessionContentMatchesResponse,
     SessionTitleSuggestionResponse,
     SessionsResponse,
     SessionPrompt,
     SessionPromptsResponse,
+    SessionContentSearchResponse,
     SpawnResponse,
     UploadFileResponse,
     WorkspaceUploadAbortResponse,
@@ -179,6 +183,7 @@ export type FileSearchResponse = {
     success: boolean
     files?: FileSearchItem[]
     error?: string
+    pathSearch?: boolean
 }
 
 export type GitFileStatus = {

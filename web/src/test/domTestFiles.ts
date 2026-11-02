@@ -13,6 +13,7 @@
 export const DOM_TEST_FILES = [
     'src/api/authProxy.test.ts',
     'src/api/client.test.ts',
+    'src/chat/outline.test.ts',
     'src/components/AssistantChat/RichComposerInput.segments.test.ts',
     'src/components/AssistantChat/ShareTurnDialog.test.ts',
     'src/components/NewSession/newSessionFormDraft.test.ts',

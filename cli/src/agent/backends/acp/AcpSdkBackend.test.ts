@@ -1503,6 +1503,27 @@ describe('AcpSdkBackend', () => {
         expect(backend.supportsLoadSession()).toBe(false);
     });
 
+    it('supportsSessionResume reflects DSH session capabilities', () => {
+        const backend = new AcpSdkBackend({ command: 'dsh' });
+        const backendInternal = backend as unknown as {
+            initializeResult: {
+                protocolVersion: number;
+                agentCapabilities?: { sessionCapabilities?: Record<string, unknown> };
+            } | null;
+        };
+
+        backendInternal.initializeResult = {
+            protocolVersion: 1,
+            agentCapabilities: { sessionCapabilities: { resume: {} } }
+        };
+        expect(backend.supportsSessionResume()).toBe(true);
+
+        backendInternal.initializeResult = {
+            protocolVersion: 1,
+            agentCapabilities: { sessionCapabilities: { list: {} } }
+        };
+        expect(backend.supportsSessionResume()).toBe(false);
+    });
     it('supportsSessionResume reflects the session capabilities of the agent', () => {
         const backend = new AcpSdkBackend({ command: 'agent' });
         const backendInternal = backend as unknown as {
@@ -1531,7 +1552,6 @@ describe('AcpSdkBackend', () => {
         backendInternal.initializeResult = { protocolVersion: 1 };
         expect(backend.supportsSessionResume()).toBe(false);
     });
-
     it('reattaches to a session with session/resume, without a replay', async () => {
         const backend = new AcpSdkBackend({ command: 'mcode' });
         const calls: Array<{ method: string; params: unknown }> = [];
@@ -1561,7 +1581,6 @@ describe('AcpSdkBackend', () => {
             params: { sessionId: 'session-1', cwd: '/repo', mcpServers: [] }
         }]);
     });
-
     it('keeps the session of the caller when the agent resumes without naming one', async () => {
         const backend = new AcpSdkBackend({ command: 'mcode' });
         const backendInternal = backend as unknown as {
@@ -1580,7 +1599,39 @@ describe('AcpSdkBackend', () => {
 
         expect(sessionId).toBe('session-1');
     });
+    it('resumeSession sends DSH session/resume and returns the native id', async () => {
+        const backend = new AcpSdkBackend({ command: 'dsh' });
+        const calls: Array<{ method: string; params: unknown }> = [];
+        const backendInternal = backend as unknown as {
+            transport: {
+                sendRequest: (method: string, params: unknown) => Promise<unknown>;
+                close: () => Promise<void>;
+            } | null;
+        };
+        backendInternal.transport = {
+            sendRequest: async (method, params) => {
+                calls.push({ method, params });
+                return { configOptions: [] };
+            },
+            close: async () => {}
+        };
 
+        const sessionId = await backend.resumeSession({
+            sessionId: 'dsh-session-1',
+            cwd: '/tmp/project',
+            mcpServers: []
+        });
+
+        expect(sessionId).toBe('dsh-session-1');
+        expect(calls).toEqual([{
+            method: 'session/resume',
+            params: {
+                sessionId: 'dsh-session-1',
+                cwd: '/tmp/project',
+                mcpServers: []
+            }
+        }]);
+    });
     it('setMode falls back to session/set_config_option when session/set_mode is missing', async () => {
         const backend = new AcpSdkBackend({ command: 'agent' });
         const calls: Array<{ method: string; params: unknown }> = [];

@@ -78,8 +78,8 @@ describe('SyncEngine.steerQueuedMessage', () => {
         const { store, engine } = createEngine()
         try {
             const session = engine.getOrCreateSession(
-                'steer-claude',
-                { path: '/tmp/project', host: 'localhost', flavor: 'claude' },
+                'steer-opencode',
+                { path: '/tmp/project', host: 'localhost', flavor: 'opencode' },
                 { requests: {}, completedRequests: {} },
                 'default'
             )
@@ -89,7 +89,7 @@ describe('SyncEngine.steerQueuedMessage', () => {
 
             expect(result).toEqual({
                 status: 'failed',
-                error: 'Steering is only supported for Pi, Codex, Cursor, and MiniMax Code sessions',
+                error: 'Steering is only supported for Claude, Pi, Codex, Cursor, and MiniMax Code sessions',
                 localId: null
             })
         } finally {

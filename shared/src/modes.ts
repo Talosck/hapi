@@ -249,10 +249,12 @@ export function getCodexCollaborationModeOptions(): CodexCollaborationModeOption
  *   {@link isSteeringSupportedForSession}.
  * - MiniMax Code: `mcode/session/steer` (true mid-turn inject into the
  *   running ACP prompt turn).
+ * - Claude: stream-json stdin write during the turn (TUI Ctrl+X Ctrl+S);
+ *   Claude folds it in at the next tool boundary. Remote mode only.
  *
- * Claude / others: not supported (no reachable soft-steer path) — UI hides Steer.
+ * Others: not supported — UI hides Steer.
  */
-export const STEERING_SUPPORTED_FLAVORS = ['codex', 'cursor', 'pi', 'mcode'] as const
+export const STEERING_SUPPORTED_FLAVORS = ['claude', 'codex', 'cursor', 'pi', 'mcode'] as const
 
 /**
  * The flavors that steer every session of that flavor, with no per-session

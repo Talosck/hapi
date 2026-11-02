@@ -137,6 +137,9 @@ export const MetadataSchema = z.object({
     // the same field — this keeps a name the user picked from being replaced
     // on the next message.
     piUserNamedSession: z.boolean().optional(),
+    // Native DeepSeek Harness ACP session id. Current DSH ACP profiles
+    // resume persisted sessions through the non-standard `session/resume`.
+    dshSessionId: z.string().optional(),
     piResumeAttempt: z.object({
         state: z.enum(['resuming', 'terminating', 'quarantined']),
         machineId: z.string(),

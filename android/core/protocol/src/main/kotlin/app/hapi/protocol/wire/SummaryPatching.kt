@@ -124,6 +124,7 @@ object SummaryPatching {
                 "mcode" -> metadata.mcodeSessionId
                 "copilot" -> metadata.copilotSessionId
                 "pi" -> metadata.piSessionId
+                "dsh" -> metadata.dshSessionId
                 else -> null
             }
             return flavorSessionId?.trim()?.takeIf { it.isNotEmpty() }
@@ -138,6 +139,7 @@ object SummaryPatching {
             ?: metadata.kimiSessionId
             ?: metadata.mcodeSessionId
             ?: metadata.copilotSessionId
+            ?: metadata.dshSessionId
     }
 
     /** `toSessionSummaryMetadata` — list-sized projection of full metadata. */

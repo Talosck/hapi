@@ -16,6 +16,12 @@ import { UserStore } from './userStore'
 import { TurnStore } from './turnStore'
 import { UsageStore } from './usageStore'
 import { WorkGraphStore } from './workGraphStore'
+import {
+    backfillMessageContentSearchLookup,
+    backfillMessageContentSearchShortIndex,
+    createMessageContentSearchTable,
+    rebuildMessageContentSearch
+} from './messageContentSearch'
 
 export type {
     NativeDevicePlatform,
@@ -53,13 +59,17 @@ export {
  *  apart from one that is too old or too new for them to touch.
  *
  *  V30 added the message stream key (this branch), V31 the read-state
- *  revisions (upstream). Both branches claimed V30 for themselves, so the
- *  merge keeps V30 as the stream key and moves the read state to V31. */
-export const SCHEMA_VERSION: number = 31
+ *  revisions, V32 the message-content search index. Upstream shipped the
+ *  read state as its own V30 and the search index as its own V31, so both
+ *  move one step up here. */
+export const SCHEMA_VERSION: number = 32
 const REQUIRED_TABLES = [
     'sessions',
     'machines',
     'messages',
+    'message_content_search',
+    'message_content_search_lookup',
+    'message_content_search_short',
     'message_epochs',
     'users',
     'push_subscriptions',
@@ -404,6 +414,7 @@ export class Store {
             28: () => this.migrateFromV28ToV29(),
             29: () => this.migrateFromV29ToV30(),
             30: () => this.migrateFromV30ToV31(),
+            31: () => this.migrateFromV31ToV32(),
         })
 
         if (currentVersion === 0) {
@@ -432,6 +443,19 @@ export class Store {
         }
 
         const stepMigrations = buildStepMigrations(false)
+        // A v26 database predates all three derived-index refinements. Create
+        // the final schema and rebuild once instead of running the v26→v27
+        // rebuild, v28→v29 short-index backfill, and v29→v30 rebuild in turn.
+        // Keep the individual steps below for databases that resume from an
+        // intermediate schema version after an interrupted upgrade.
+        if (currentVersion === 26) {
+            this.migrateFromV26ToV30()
+            this.migrateFromV29ToV30()
+            this.migrateFromV30ToV31()
+            this.migrateFromV31ToV32()
+            this.setUserVersion(SCHEMA_VERSION)
+            return
+        }
         if (currentVersion < SCHEMA_VERSION && stepMigrations[currentVersion]) {
             for (let v = currentVersion; v < SCHEMA_VERSION; v++) {
                 const step = stepMigrations[v]
@@ -690,6 +714,7 @@ export class Store {
                 ON session_turns(session_id)
                 WHERE ended_at IS NULL;
         `)
+        createMessageContentSearchTable(this.db)
     }
 
     private migrateLegacySchemaIfNeeded(): void {
@@ -1088,112 +1113,6 @@ export class Store {
     }
 
     /**
-     * v26→v27: make the session-list future-scheduled lookups indexed.
-     * GET /api/sessions runs countFutureScheduledBySessionIds and
-     * minFutureScheduledAtBySessionIds over every session id in the namespace.
-     * Neither the (session_id, seq) indexes nor idx_messages_scheduled_pending
-     * match the full predicate set, so SQLite falls back to probing
-     * idx_messages_local_id — one pass over every local message per call
-     * (O(all local messages), twice per session-list refresh) even though the
-     * matching set is almost always empty. This partial index covers every
-     * constant predicate and exposes (session_id, scheduled_at), so both
-     * queries become a near-empty index range scan.
-     */
-    private migrateFromV26ToV27(): void {
-        this.db.exec(`
-            CREATE INDEX IF NOT EXISTS idx_messages_future_scheduled_queued
-                ON messages(session_id, scheduled_at)
-                WHERE invoked_at IS NULL
-                  AND local_id IS NOT NULL
-                  AND scheduled_at IS NOT NULL
-                  AND delivery_state = 'queued';
-        `)
-    }
-
-    /** v28→v29: persist a stable, user-input-only list ordering clock. */
-    private migrateFromV28ToV29(): void {
-        const columns = this.getSessionColumnNames()
-        if (columns.size === 0 || columns.has('last_user_message_at')) return
-        this.db.transaction(() => {
-            this.db.exec('ALTER TABLE sessions ADD COLUMN last_user_message_at INTEGER')
-            if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get()) {
-                backfillLastUserMessageAt(this.db)
-            }
-        })()
-    }
-
-    /**
-     * v27→v28: persist when agents were working. `thinking` used to live only
-     * in the session cache, so a hub restart forgot it and nothing could say
-     * afterwards how long an agent worked. Each false→true→false stretch is
-     * now a row; at most one per session is open (ended_at IS NULL).
-     * recover_until marks a turn a restart interrupted, which the agent can
-     * still continue until then.
-     */
-    private migrateFromV27ToV28(): void {
-        // In the legacy branch sessions may not exist yet; createSchema adds
-        // the table once it does.
-        if (this.getSessionColumnNames().size === 0) return
-        this.db.exec(`
-            CREATE TABLE IF NOT EXISTS session_turns (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                namespace TEXT NOT NULL,
-                started_at INTEGER NOT NULL,
-                ended_at INTEGER,
-                end_reason TEXT,
-                started_by TEXT NOT NULL,
-                recover_until INTEGER,
-                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_session_turns_namespace_started
-                ON session_turns(namespace, started_at);
-            CREATE INDEX IF NOT EXISTS idx_session_turns_session_started
-                ON session_turns(session_id, started_at);
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_session_turns_one_open
-                ON session_turns(session_id)
-                WHERE ended_at IS NULL;
-        `)
-    }
-
-    /**
-     * v29→v30: index the stream a message belongs to.
-     *
-     * Streaming agents re-send one logical message many times — a growing
-     * reasoning buffer, a text buffer, or a tool call whose status advances
-     * while it runs. Every snapshot shares the stable id the web client
-     * collapses on, so the hub keeps one row per stream instead of one row
-     * per snapshot.
-     *
-     * `stream_key` holds that stable identity in a plain column because the
-     * payload itself is zstd-compressed and cannot be indexed. Existing rows
-     * keep a NULL key: they are history, and backfilling them would mean
-     * decompressing the whole transcript during startup. The offline
-     * compaction script backfills and collapses them instead.
-     *
-     * Rollback: `ALTER TABLE messages DROP COLUMN stream_key; PRAGMA user_version = 29;`
-     */
-    private migrateFromV29ToV30(): void {
-        const columns = this.getMessageColumnNames()
-        if (columns.size > 0 && !columns.has('stream_key')) {
-            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
-        }
-        this.db.exec(`
-            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
-                ON messages(session_id, stream_key)
-                WHERE stream_key IS NOT NULL;
-        `)
-        // Rebuild the messages indexes from the table contents. A long-lived
-        // database can end up with an index that disagrees with its table
-        // ("row N missing from index ..." in PRAGMA integrity_check) after
-        // enough churn — every row is still there, only the index is stale.
-        // The hub deletes superseded snapshots from this table, so a stale
-        // index would turn an ordinary delete into SQLITE_CORRUPT_INDEX.
-        // REINDEX is idempotent and touches no row.
-        this.db.exec('REINDEX messages')
-    }
-
-    /**
      * A2A Layer 1 / P1 (#1374) + P3 substrate: hub work-graph ledger tables.
      * Namespace + principal_json required on every events row.
      * Bumped as v22→v23 because upstream main already ships schema 22.
@@ -1251,19 +1170,106 @@ export class Store {
         `)
     }
 
-    private getSessionColumnNames(): Set<string> {
-        const rows = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
-        return new Set(rows.map((row) => row.name))
+    /**
+     * v26→v27: keep the session-list future-scheduled lookup indexed and
+     * initialize the derived message-content search tables.
+     */
+    private migrateFromV26ToV27(): void {
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_future_scheduled_queued
+                ON messages(session_id, scheduled_at)
+                WHERE invoked_at IS NULL
+                  AND local_id IS NOT NULL
+                  AND scheduled_at IS NOT NULL
+                  AND delivery_state = 'queued';
+        `)
+        createMessageContentSearchTable(this.db)
+        if (this.getMessageColumnNames().size === 0) return
+        rebuildMessageContentSearch(this.db)
     }
 
-    private getMachineColumnNames(): Set<string> {
-        const rows = this.db.prepare('PRAGMA table_info(machines)').all() as Array<{ name: string }>
-        return new Set(rows.map((row) => row.name))
+    private migrateFromV26ToV30(): void {
+        this.migrateFromV26ToV27()
+        this.migrateFromV27ToV28()
+        this.migrateFromV28ToV29()
     }
 
-    private getMessageColumnNames(): Set<string> {
-        const rows = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
-        return new Set(rows.map((row) => row.name))
+    /** Complete the derived message-content index lookup added after v27. */
+    private migrateFromV27ToV28(): void {
+        createMessageContentSearchTable(this.db)
+        backfillMessageContentSearchLookup(this.db)
+        if (this.getSessionColumnNames().size === 0) return
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS session_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                end_reason TEXT,
+                started_by TEXT NOT NULL,
+                recover_until INTEGER,
+                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_turns_namespace_started
+                ON session_turns(namespace, started_at);
+            CREATE INDEX IF NOT EXISTS idx_session_turns_session_started
+                ON session_turns(session_id, started_at);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_session_turns_one_open
+                ON session_turns(session_id)
+                WHERE ended_at IS NULL;
+        `)
+    }
+
+    /** Add the indexed short-query n-gram table to the message-content index. */
+    private migrateFromV28ToV29(): void {
+        createMessageContentSearchTable(this.db)
+        backfillMessageContentSearchShortIndex(this.db)
+        const columns = this.getSessionColumnNames()
+        if (columns.size === 0 || columns.has('last_user_message_at')) return
+        this.db.transaction(() => {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_user_message_at INTEGER')
+            if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get()) {
+                backfillLastUserMessageAt(this.db)
+            }
+        })()
+    }
+
+    /**
+     * v29→v30: index the stream a message belongs to.
+     *
+     * Streaming agents re-send one logical message many times — a growing
+     * reasoning buffer, a text buffer, or a tool call whose status advances
+     * while it runs. Every snapshot shares the stable id the web client
+     * collapses on, so the hub keeps one row per stream instead of one row
+     * per snapshot.
+     *
+     * `stream_key` holds that stable identity in a plain column because the
+     * payload itself is zstd-compressed and cannot be indexed. Existing rows
+     * keep a NULL key: they are history, and backfilling them would mean
+     * decompressing the whole transcript during startup. The offline
+     * compaction script backfills and collapses them instead.
+     *
+     * Rollback: `ALTER TABLE messages DROP COLUMN stream_key; PRAGMA user_version = 29;`
+     */
+    private migrateFromV29ToV30(): void {
+        const columns = this.getMessageColumnNames()
+        if (columns.size > 0 && !columns.has('stream_key')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
+        }
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
+                ON messages(session_id, stream_key)
+                WHERE stream_key IS NOT NULL;
+        `)
+        // Rebuild the messages indexes from the table contents. A long-lived
+        // database can end up with an index that disagrees with its table
+        // ("row N missing from index ..." in PRAGMA integrity_check) after
+        // enough churn — every row is still there, only the index is stale.
+        // The hub deletes superseded snapshots from this table, so a stale
+        // index would turn an ordinary delete into SQLITE_CORRUPT_INDEX.
+        // REINDEX is idempotent and touches no row.
+        this.db.exec('REINDEX messages')
     }
 
     /**
@@ -1307,6 +1313,27 @@ export class Store {
         // delete into SQLITE_CORRUPT_INDEX.
         // REINDEX is idempotent and touches no row.
         this.db.exec('REINDEX messages')
+    }
+
+    /** v31→v32: create and backfill the message-content search index. */
+    private migrateFromV31ToV32(): void {
+        createMessageContentSearchTable(this.db)
+        if (this.getMessageColumnNames().size > 0) rebuildMessageContentSearch(this.db)
+    }
+
+    private getSessionColumnNames(): Set<string> {
+        const rows = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
+        return new Set(rows.map((row) => row.name))
+    }
+
+    private getMachineColumnNames(): Set<string> {
+        const rows = this.db.prepare('PRAGMA table_info(machines)').all() as Array<{ name: string }>
+        return new Set(rows.map((row) => row.name))
+    }
+
+    private getMessageColumnNames(): Set<string> {
+        const rows = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+        return new Set(rows.map((row) => row.name))
     }
 
     private getUserVersion(): number {

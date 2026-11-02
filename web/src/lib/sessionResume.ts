@@ -23,7 +23,7 @@ export function resolveAgentSessionIdFromMetadata(
         case 'mcode': return metadata.mcodeSessionId ?? undefined
         case 'copilot': return metadata.copilotSessionId ?? undefined
         case 'pi': return metadata.piSessionId ?? undefined
-        case 'dsh': return undefined
+        case 'dsh': return metadata.dshSessionId ?? undefined
         default: return metadata.claudeSessionId ?? undefined
     }
 }

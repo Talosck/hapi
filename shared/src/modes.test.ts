@@ -216,12 +216,12 @@ describe('claude auto permission mode', () => {
 })
 
 describe('isSteeringSupportedForFlavor', () => {
-    it('supports codex, cursor, pi and mcode', () => {
+    it('supports codex, cursor, pi, mcode and claude', () => {
         expect(isSteeringSupportedForFlavor('codex')).toBe(true)
         expect(isSteeringSupportedForFlavor('cursor')).toBe(true)
         expect(isSteeringSupportedForFlavor('pi')).toBe(true)
         expect(isSteeringSupportedForFlavor('mcode')).toBe(true)
-        expect(isSteeringSupportedForFlavor('claude')).toBe(false)
+        expect(isSteeringSupportedForFlavor('claude')).toBe(true)
         expect(isSteeringSupportedForFlavor('opencode')).toBe(false)
         expect(isSteeringSupportedForFlavor(undefined)).toBe(false)
         expect(isSteeringSupportedForFlavor(null)).toBe(false)
@@ -229,11 +229,12 @@ describe('isSteeringSupportedForFlavor', () => {
 })
 
 describe('isSteeringSupportedForSession', () => {
-    it('supports codex, pi and mcode sessions', () => {
+    it('supports codex, pi, mcode and claude sessions', () => {
         expect(isSteeringSupportedForSession({ flavor: 'codex' })).toBe(true)
         expect(isSteeringSupportedForSession({ flavor: 'pi' })).toBe(true)
         // MiniMax Code steers into the running ACP prompt turn.
         expect(isSteeringSupportedForSession({ flavor: 'mcode' })).toBe(true)
+        expect(isSteeringSupportedForSession({ flavor: 'claude' })).toBe(true)
     })
 
     it('supports Cursor ACP sessions', () => {
@@ -258,7 +259,7 @@ describe('isSteeringSupportedForSession', () => {
     })
 
     it('rejects non-steerable flavors', () => {
-        expect(isSteeringSupportedForSession({ flavor: 'claude' })).toBe(false)
+        expect(isSteeringSupportedForSession({ flavor: 'opencode' })).toBe(false)
         expect(isSteeringSupportedForSession(null)).toBe(false)
     })
 
@@ -270,6 +271,6 @@ describe('isSteeringSupportedForSession', () => {
             if (flavor === 'cursor') continue
             expect(isSteeringSupportedForSession({ flavor })).toBe(true)
         }
-        expect(isSteeringSupportedForSession({ flavor: 'claude' })).toBe(false)
+        expect(isSteeringSupportedForSession({ flavor: 'opencode' })).toBe(false)
     })
 })
