@@ -803,6 +803,7 @@ export default {
   'queuedMessages.retryUnavailable': '代理仍在处理这条消息的发送结果',
   'queuedMessages.steeredBadge': '↳ 已介入',
   'queuedMessages.steeredBadgeTitle': '已介入当前进行中的回合',
+  'queuedMessages.deliveryPending': '正在等待发送确认',
 
   // 代理拒绝开始这一轮，消息留在队列里。拒绝理由来自 CLI，
   // 但文案由客户端给出，所以能用用户的语言说。

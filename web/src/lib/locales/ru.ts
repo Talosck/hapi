@@ -801,6 +801,7 @@ export default {
   'queuedMessages.retryUnavailable': 'Агент всё ещё обрабатывает эту доставку',
   'queuedMessages.steeredBadge': '↳ Направлено',
   'queuedMessages.steeredBadgeTitle': 'Направлено в активный ход',
+  'queuedMessages.deliveryPending': 'Ожидание подтверждения доставки',
 
   // Агент отказался начинать ход, сообщение осталось в очереди. Причину
   // присылает CLI, а формулировка здесь — тогда текст может быть на языке

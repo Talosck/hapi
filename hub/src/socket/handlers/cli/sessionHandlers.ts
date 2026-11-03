@@ -484,13 +484,26 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             emitAccessError('session', data.sid, sessionAccess.reason)
             return
         }
+        let released: string[]
         try {
-            store.recordMessagesIndeterminate(data.sid, localIds, sessionAccess.value.namespace)
+            released = store.recordMessagesIndeterminate(
+                data.sid,
+                localIds,
+                sessionAccess.value.namespace
+            ).released
         } catch (err) {
             console.error('recordMessagesIndeterminate failed', err)
             return
         }
-        onWebappEvent?.({ type: 'messages-indeterminate', sessionId: data.sid, localIds })
+        // `releasedLocalIds` names the rows whose invocation the hub just
+        // dropped: the client copy of those rows still claims the agent took
+        // them, so it has to pull them back into the queue.
+        onWebappEvent?.({
+            type: 'messages-indeterminate',
+            sessionId: data.sid,
+            localIds,
+            ...(released.length > 0 ? { releasedLocalIds: released } : {})
+        })
     })
 
     socket.on('messages-released', (data: { sid: string; localIds: string[] }) => {
@@ -550,8 +563,10 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
                 sessionAccess.value.namespace
             )
             reply({ ok })
-            if (ok && data.state === 'queued') {
-                onWebappEvent?.({ type: 'messages-requeued', sessionId: data.sid, localIds })
+            if (ok) {
+                onWebappEvent?.(data.state === 'queued'
+                    ? { type: 'messages-requeued', sessionId: data.sid, localIds }
+                    : { type: 'messages-indeterminate', sessionId: data.sid, localIds, dispatching: true })
             }
         } catch (err) {
             console.error('recordSteerDeliveryState failed', err)

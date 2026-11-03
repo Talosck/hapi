@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import type { Session } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
+import { clearMessageWindow, getMessageWindowState, ingestIncomingMessages, markMessagesConsumed } from '@/lib/message-window-store'
 import {
     applySessionDetailPatch,
     canApplyVersionedSummaryPatch,
@@ -492,6 +493,47 @@ describe('useSSE user-activity ordering', () => {
         }))
         const data = queryClient.getQueryData<{ sessions: SessionSummary[] }>(queryKeys.sessions)
         expect(data?.sessions[0]?.lastUserMessageAt).toBe(9_000)
+        unmount()
+    })
+})
+
+describe('useSSE unresolved delivery events', () => {
+    const sessionId = 'sse-indeterminate-session'
+    beforeEach(() => {
+        FakeEventSource.instances = []
+        vi.stubGlobal('EventSource', FakeEventSource)
+    })
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        clearMessageWindow(sessionId)
+    })
+
+    it('pulls a released row back into the queue and keeps an untouched row', () => {
+        ingestIncomingMessages(sessionId, [
+            { id: 'released', localId: 'local-released', seq: 1, createdAt: 1_000, invokedAt: null, status: 'queued', content: { role: 'user', content: { type: 'text', text: 'released' } } },
+            { id: 'kept', localId: 'local-kept', seq: 2, createdAt: 2_000, invokedAt: null, status: 'queued', content: { role: 'user', content: { type: 'text', text: 'kept' } } }
+        ])
+        markMessagesConsumed(sessionId, ['local-released', 'local-kept'], 3_000)
+        const { unmount } = renderUseSSE()
+        act(() => { FakeEventSource.instances[0]?.simulateOpen() })
+
+        act(() => FakeEventSource.instances[0]?.simulateMessage({
+            type: 'messages-indeterminate',
+            sessionId,
+            localIds: ['local-released'],
+            releasedLocalIds: ['local-released']
+        }))
+
+        const rows = getMessageWindowState(sessionId).messages
+        expect(rows.find(row => row.localId === 'local-released')).toMatchObject({
+            status: 'queued',
+            invokedAt: null,
+            deliveryState: 'indeterminate'
+        })
+        expect(rows.find(row => row.localId === 'local-kept')).toMatchObject({
+            status: 'sent',
+            invokedAt: 3_000
+        })
         unmount()
     })
 })

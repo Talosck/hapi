@@ -175,6 +175,40 @@ describe('cli session handlers', () => {
         store.close()
     })
 
+    it('names the rows it released when a delivery cannot be proven', () => {
+        // The agent was handed the message and then stopped: the delivery
+        // cannot be proven. The hub drops the invocation, so the client copy
+        // of that row is stale - it has to be named, or the client keeps
+        // showing the message as delivered.
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('indeterminate-released', {}, null, 'default')
+        store.messages.addMessage(session.id, { text: 'uncertain' }, 'local-uncertain')
+        store.messages.addMessage(session.id, { text: 'waiting' }, 'local-waiting')
+        store.messages.markMessagesInvoked(session.id, ['local-uncertain'], Date.now())
+        const socket = new FakeSocket()
+        const events: SyncEvent[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {},
+            onWebappEvent: event => events.push(event)
+        })
+
+        socket.trigger('messages-indeterminate', { sid: session.id, localIds: ['local-uncertain', 'local-waiting'] })
+
+        expect(events).toEqual([
+            {
+                type: 'messages-indeterminate',
+                sessionId: session.id,
+                localIds: ['local-uncertain', 'local-waiting'],
+                releasedLocalIds: ['local-uncertain']
+            }
+        ])
+        expect(store.messages.getUninvokedLocalMessages(session.id).map(row => row.localId).sort())
+            .toEqual(['local-uncertain', 'local-waiting'])
+        store.close()
+    })
+
     it('collapses a live reasoning stream into its settled message', () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession('reasoning-stream-session', {}, null, 'default')

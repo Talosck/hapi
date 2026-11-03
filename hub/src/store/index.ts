@@ -213,23 +213,26 @@ export class Store {
      * Persist a message whose delivery cannot be proven: an ambiguous steer,
      * or a turn the agent never confirmed. The row keeps no invocation and
      * stays out of the automatic replay, so the user resolves it explicitly.
+     *
+     * Returns the local ids whose invocation was released: the client copy of
+     * those rows still claims the agent took them, so it has to be corrected.
      */
     recordMessagesIndeterminate(
         sessionId: string,
         localIds: string[],
         namespace: string
-    ): number {
+    ): { updatedAt: number; released: string[] } {
         return this.db.transaction(() => {
-            const changes = this.messages.markMessagesIndeterminate(sessionId, localIds)
+            const { changed, released } = this.messages.markMessagesIndeterminate(sessionId, localIds)
             const now = Date.now()
-            if (changes > 0) {
+            if (changed > 0) {
                 this.sessions.touchSessionUpdatedAt(sessionId, now, namespace)
             }
             const session = this.sessions.getSessionByNamespace(sessionId, namespace)
             if (!session) {
                 throw new Error('session not found after indeterminate transition')
             }
-            return session.updatedAt
+            return { updatedAt: session.updatedAt, released }
         })()
     }
 

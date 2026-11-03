@@ -285,9 +285,12 @@ describe('releaseInvokedMessages', () => {
         )
         store.messages.markMessagesInvoked(session.id, ['lid-unknown'], Date.now())
 
-        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-unknown'])).toBe(1)
+        const first = store.messages.markMessagesIndeterminate(session.id, ['lid-unknown'])
+        expect(first.changed).toBe(1)
+        // The row carried an invocation: the client copy of it is stale too.
+        expect(first.released).toEqual(['lid-unknown'])
         // A second call changes nothing.
-        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-unknown'])).toBe(0)
+        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-unknown']).changed).toBe(0)
 
         expect(store.messages.getImmediateQueuedLocalMessages(session.id)).toHaveLength(0)
         expect(store.messages.getUninvokedLocalMessages(session.id)[0]).toMatchObject({
@@ -762,8 +765,11 @@ describe('content codec integration', () => {
             'lid-uncertain'
         )
 
-        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-uncertain'])).toBe(1)
-        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-uncertain'])).toBe(0)
+        const first = store.messages.markMessagesIndeterminate(session.id, ['lid-uncertain'])
+        expect(first.changed).toBe(1)
+        // The row was never invoked, so no client copy has to be corrected.
+        expect(first.released).toEqual([])
+        expect(store.messages.markMessagesIndeterminate(session.id, ['lid-uncertain']).changed).toBe(0)
         expect(store.messages.getDeliverableMessagesAfter(session.id, 0, Date.now())).toHaveLength(0)
         expect(store.messages.getImmediateQueuedLocalMessages(session.id)).toHaveLength(0)
         expect(store.messages.getUninvokedLocalMessages(session.id)[0]).toMatchObject({

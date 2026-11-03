@@ -2675,11 +2675,38 @@ describe('optimistic and queued-message operations', () => {
         })
     })
 
-    it('puts an acknowledged message back into the queue when it becomes indeterminate', () => {
+    it('puts an acknowledged message back into the queue when the hub released it', () => {
         // The agent was handed the message and then stopped, so the delivery
         // cannot be proven. The row has to leave the thread state it was
         // acknowledged into, or the user never sees that it needs a decision.
+        // The hub names the released rows: it is the only side that knows
+        // whether the invocation was dropped.
         const id = sessionId('indeterminate-delivered')
+        ingestIncomingMessages(id, [
+            makeUserMessage({
+                id: 'queued',
+                seq: 1,
+                localId: 'local-1',
+                createdAt: 1_000,
+                invokedAt: null,
+                status: 'queued'
+            })
+        ])
+        markMessagesConsumed(id, ['local-1'], 2_000)
+
+        markMessagesIndeterminate(id, ['local-1'], ['local-1'])
+
+        expect(getMessageWindowState(id).messages[0]).toMatchObject({
+            status: 'queued',
+            invokedAt: null,
+            deliveryState: 'indeterminate'
+        })
+    })
+
+    it('keeps an acknowledged message when the hub did not release it', () => {
+        // A late event must not rewrite a message the agent is known to have
+        // taken: only the hub may drop the invocation, and it says so.
+        const id = sessionId('indeterminate-not-released')
         ingestIncomingMessages(id, [
             makeUserMessage({
                 id: 'queued',
@@ -2695,9 +2722,8 @@ describe('optimistic and queued-message operations', () => {
         markMessagesIndeterminate(id, ['local-1'])
 
         expect(getMessageWindowState(id).messages[0]).toMatchObject({
-            status: 'queued',
-            invokedAt: null,
-            deliveryState: 'indeterminate'
+            status: 'sent',
+            invokedAt: 2_000
         })
     })
 

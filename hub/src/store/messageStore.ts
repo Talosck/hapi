@@ -34,6 +34,7 @@ import {
     markMessagesInvoked,
     markMessagesIndeterminate,
     releaseInvokedMessages,
+    markDispatchingMessagesIndeterminate,
     setMessagesDeliveryState,
     markUninvokedImmediateMessages,
     mergeSessionMessages,
@@ -269,7 +270,11 @@ export class MessageStore {
         return releaseInvokedMessages(this.db, sessionId, localIds)
     }
 
-    markMessagesIndeterminate(sessionId: string, localIds: string[]): number {
+    markDispatchingMessagesIndeterminate(sessionId: string): string[] {
+        return markDispatchingMessagesIndeterminate(this.db, sessionId)
+    }
+
+    markMessagesIndeterminate(sessionId: string, localIds: string[]): { changed: number; released: string[] } {
         return markMessagesIndeterminate(this.db, sessionId, localIds)
     }
 

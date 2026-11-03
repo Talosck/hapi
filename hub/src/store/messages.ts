@@ -119,7 +119,8 @@ function toStoredMessage(row: DbMessageRow): StoredMessage {
         localId: row.local_id,
         invokedAt: row.invoked_at ?? null,
         scheduledAt: row.scheduled_at ?? null,
-        ...(row.delivery_state && row.delivery_state !== 'queued' ? { deliveryState: 'indeterminate' as const } : {})
+        ...(row.delivery_state && row.delivery_state !== 'queued' ? { deliveryState: 'indeterminate' as const } : {}),
+        ...(row.delivery_state === 'dispatching' ? { deliveryPending: true as const } : {})
     }
 }
 
@@ -1188,6 +1189,17 @@ export function setMessagesDeliveryState(
     ).run(state, sessionId, ...localIds).changes
 }
 
+/** Release confirmation-only state when the owning OpenCode worker ends or is replaced. */
+export function markDispatchingMessagesIndeterminate(db: Database, sessionId: string): string[] {
+    const rows = prepareCached(db, `
+        UPDATE messages SET delivery_state = 'indeterminate'
+        WHERE session_id = ? AND delivery_state = 'dispatching'
+          AND invoked_at IS NULL AND local_id IS NOT NULL
+        RETURNING local_id
+    `).all(sessionId) as Array<{ local_id: string }>
+    return rows.map(row => row.local_id)
+}
+
 /**
  * Hold a message whose delivery cannot be proven.
  *
@@ -1201,16 +1213,27 @@ export function markMessagesIndeterminate(
     db: Database,
     sessionId: string,
     localIds: string[]
-): number {
-    if (localIds.length === 0) return 0
+): { changed: number; released: string[] } {
+    if (localIds.length === 0) return { changed: 0, released: [] }
     const placeholders = localIds.map(() => '?').join(', ')
-    return prepareCached(db, `
+    // The rows that carried an invocation lose it here, so their client copy
+    // is stale: the client has to drop the invocation too, or the row stays
+    // hidden behind a delivered message while the hub holds it.
+    const released = prepareCached(db, `
+        SELECT local_id FROM messages
+        WHERE session_id = ?
+          AND local_id IN (${placeholders})
+          AND invoked_at IS NOT NULL
+          AND delivery_state != 'indeterminate'
+    `).all(sessionId, ...localIds) as Array<{ local_id: string }>
+    const changed = prepareCached(db, `
         UPDATE messages
         SET invoked_at = NULL, delivery_state = 'indeterminate'
         WHERE session_id = ?
           AND local_id IN (${placeholders})
           AND delivery_state != 'indeterminate'
     `).run(sessionId, ...localIds).changes
+    return { changed, released: released.map(row => row.local_id) }
 }
 
 /** Settle immediate queued rows on an archived clear source without touching
