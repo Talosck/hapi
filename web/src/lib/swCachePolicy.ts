@@ -24,3 +24,24 @@ export const cacheOkResponsesOnly = {
     ): Promise<Response | null> =>
         cachedResponse ? await withoutRedirectHistory(cachedResponse) : null,
 }
+
+/**
+ * Runtime-cache policy for static assets.
+ * - Only 200s are stored.
+ * - The network stack decodes the body before the cache stores it, so the
+ *   stored headers must not claim an encoding any more. A later read would
+ *   otherwise decode the already-decoded body a second time.
+ */
+export const cacheStaticAssets = {
+    cacheWillUpdate: async ({ response }: { response: Response }): Promise<Response | null> => {
+        if (response.status !== 200) return null
+        const headers = new Headers(response.headers)
+        headers.delete('Content-Encoding')
+        headers.delete('Content-Length')
+        return new Response(await response.arrayBuffer(), {
+            status: response.status,
+            statusText: response.statusText,
+            headers
+        })
+    }
+}

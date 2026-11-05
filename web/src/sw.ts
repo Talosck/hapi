@@ -9,7 +9,7 @@ import {
     putShareTransfer,
 } from './lib/shareTransfer'
 import { shareTargetPathname } from './lib/sharePath'
-import { cacheOkResponsesOnly } from './lib/swCachePolicy'
+import { cacheOkResponsesOnly, cacheStaticAssets } from './lib/swCachePolicy'
 
 const sharePath = shareTargetPathname()
 
@@ -30,7 +30,40 @@ type PushPayload = {
     }
 }
 
-precacheAndRoute(self.__WB_MANIFEST)
+/**
+ * The precache is the app shell only: the entry chunk, the vendor chunks it
+ * needs to boot and the icons. Everything else (diagram renderers, syntax
+ * highlighting languages, screenshot export) is optional and loaded on
+ * demand, so a deploy does not re-download the whole bundle set on every
+ * client. Those chunks stay available offline through the runtime route
+ * below once they have been used.
+ */
+const SHELL_ASSET = /^assets\/(?:index|vendor)-[^/]+\.(?:js|css)$/
+const SHELL_FILE = /^(?:index\.html|404\.html|manifest\.webmanifest|favicon\.ico|icon\.svg|mask-icon\.svg|apple-touch-icon-180x180\.png|pwa-[\w-]+\.png)$/
+
+function isShellEntry(entry: string | { url: string }): boolean {
+    const url = typeof entry === 'string' ? entry : entry.url
+    const path = url.split('?')[0].replace(/^\.?\//, '')
+    return SHELL_ASSET.test(path) || SHELL_FILE.test(path)
+}
+
+precacheAndRoute(self.__WB_MANIFEST.filter(isShellEntry))
+
+// Hashed assets are immutable, so they can be served from the cache for as
+// long as the client keeps them.
+registerRoute(
+    ({ url }) => url.origin === self.location.origin && /\/assets\/[^/]+$/.test(url.pathname),
+    new CacheFirst({
+        cacheName: 'assets',
+        plugins: [
+            cacheStaticAssets,
+            new ExpirationPlugin({
+                maxEntries: 200,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+            })
+        ]
+    })
+)
 
 registerRoute(
     ({ url }) => url.pathname === '/api/sessions',
