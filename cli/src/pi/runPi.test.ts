@@ -885,6 +885,62 @@ describe('Pi abort queue boundary', () => {
     });
 });
 
+describe('Pi ready notification signalling', () => {
+    beforeEach(() => {
+        vi.useRealTimers();
+        harness.sent.length = 0;
+        harness.throwOnGetCommands = false;
+        harness.onEvent = null;
+        harness.rpcHandlers.clear();
+        harness.session.onUserMessage.mockReset();
+        harness.session.onCancelQueuedMessage.mockReset();
+        harness.session.emitMessagesConsumed.mockReset();
+        harness.session.sendSessionEvent.mockReset();
+        harness.session.updateMetadata.mockReset();
+        harness.cleanupCount = 0;
+        harness.killCount = 0;
+        harness.session.rpcHandlerManager.registerHandler.mockReset();
+        harness.session.rpcHandlerManager.registerHandler.mockImplementation((method: string, handler: (payload: unknown) => Promise<unknown>) => {
+            harness.rpcHandlers.set(method, handler);
+        });
+    });
+
+    /**
+     * The hub turns the `ready` session event into its "Ready for input"
+     * notification. Pi has its own transport, so this event has to be emitted
+     * here; without it Pi sessions never notify anyone.
+     */
+    it('emits the ready session event once a prompt settles', async () => {
+        const running = runPi({ workingDirectory: '/work' });
+        await vi.waitFor(() => expect(harness.onEvent).not.toBeNull());
+        harness.onEvent!({ type: 'response', command: 'get_state', success: true, data: {} });
+        await completeHistoryInitialization();
+
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (message: {
+            role: 'user'; content: { type: 'text'; text: string };
+        }, localId: string) => void;
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'hello' } }, 'hello-id');
+        await vi.waitFor(() => expect(harness.sent).toContainEqual(expect.objectContaining({ type: 'prompt', message: 'hello' })));
+        const prompt = harness.sent.find((item) => (item as { type?: string }).type === 'prompt') as { id: string };
+
+        harness.onEvent!({ type: 'response', id: prompt.id, command: 'prompt', success: true });
+        harness.onEvent!({ type: 'agent_start' });
+        // Still streaming: reporting readiness here would fire the notification
+        // before the answer exists.
+        expect(harness.session.sendSessionEvent).not.toHaveBeenCalledWith({ type: 'ready' });
+
+        harness.onEvent!({ type: 'agent_settled' });
+        await vi.waitFor(() => expect(harness.sent.filter((item) => (item as { type?: string }).type === 'get_entries')).toHaveLength(3));
+        const settleSync = harness.sent.filter((item) => (item as { type?: string }).type === 'get_entries')[2] as { id: string };
+        harness.onEvent!({ type: 'response', id: settleSync.id, command: 'get_entries', success: true, data: { entries: [], leafId: null } });
+
+        await vi.waitFor(() => expect(harness.session.sendSessionEvent).toHaveBeenCalledWith({ type: 'ready' }));
+
+        harness.onError?.(new Error('finish test'));
+        await running;
+    });
+});
+
 describe('Pi native steering delivery mode', () => {
     beforeEach(() => {
         harness.sent.length = 0;

@@ -518,6 +518,29 @@ export async function runPi(opts: {
         guard.resolve();
     };
 
+    /**
+     * Tell the hub the agent is waiting for input again.
+     *
+     * Every other backend emits the `ready` session event when a turn ends
+     * (`emitReadyIfIdle` in cli/src/agent/runners/runAgentSession.ts, plus the
+     * Codex/Claude launchers); the hub turns it into the "Ready for input"
+     * notification (hub/src/notifications/notificationHub.ts). Pi has its own
+     * transport and never emitted it, so Pi sessions produced no completion
+     * notification at all. Mirror the ACP guard set: only report readiness for
+     * an idle agent, so a queued prompt that starts immediately cannot be
+     * announced as waiting.
+     */
+    const emitReadyIfIdle = (): void => {
+        if (cleanupInitiated) return;
+        if (activeAbortGuard || abortInFlight || piSpecialCommandInFlight) return;
+        if (!piSession.isReady) return;
+        if (piSession.piIsStreaming || promptCommandInFlight) return;
+        if (preparingLocalIds.size > 0) return;
+        if (steerDispatcher?.hasPending) return;
+        if (promptQueue.size > 0) return;
+        piSession.sendSessionEvent({ type: 'ready' });
+    };
+
     const markPromptBoundarySettled = (): void => {
         if (activeAbortGuard) {
             activeAbortGuard.settled = true;
@@ -528,6 +551,7 @@ export async function runPi(opts: {
         activePromptLocalId = undefined;
         agentLifecycleStarted = false;
         pumpPromptQueue();
+        emitReadyIfIdle();
     };
 
     const createAbortGuard = (deadlineAt: number): { guard: ActiveAbortGuard; promise: Promise<void> } => {
@@ -1739,6 +1763,7 @@ export async function runPi(opts: {
             setPromptCommandInFlight(false);
             abortInFlight = false;
             pumpPromptQueue();
+            emitReadyIfIdle();
             return result;
         }).finally(() => { abortPromise = null; });
         return await abortPromise;
