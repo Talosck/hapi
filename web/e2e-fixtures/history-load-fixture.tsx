@@ -16,7 +16,7 @@ import { useHappyRuntime } from '../src/lib/assistant-runtime'
 import { HappyThread } from '../src/components/AssistantChat/HappyThread'
 import type { ChatBlock } from '../src/chat/types'
 import { getMessageWindowState } from '../src/lib/message-window-store'
-import { buildConversationOutline } from '../src/chat/outline'
+import { buildSessionConversationOutline } from '../src/chat/outline'
 
 // Drives the real message-window store + chat pipeline + HappyThread against a
 // fake paginated message API, so e2e tests can exercise older-history loading
@@ -372,7 +372,7 @@ function FixtureThread() {
                         historyVersion={historyVersion}
                         forceScrollToken={forceScrollToken}
                         outlineOpen={navigationShell && outlineOpen}
-                        outlineItems={navigationShell ? buildConversationOutline(reconciled.blocks) : []}
+                        outlineItems={navigationShell ? buildSessionConversationOutline({ blocks: reconciled.blocks }) : []}
                         onOutlineOpenChange={setOutlineOpen}
                     />
                     {navigationShell ? (
