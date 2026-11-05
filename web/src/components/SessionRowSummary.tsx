@@ -5,7 +5,7 @@ import { InfoIcon, ScheduleIcon } from '@/components/icons'
 import { HoverTooltip, SESSION_ROW_TOOLTIP_FOCUS_CLASS, useSessionRowTooltipIds } from '@/components/HoverTooltip'
 import { getAttentionLabel, SessionAttentionIndicator, SessionRequestIcon } from '@/components/SessionAttentionIndicator'
 import { classifySessionAttention } from '@/lib/sessionAttention'
-import { getSessionLastSeenAt, getSessionManualUnreadAt } from '@/lib/sessionLastSeen'
+import { snapshotLastSeenAt, snapshotManualUnreadAt, type SessionReadStateSnapshot } from '@/lib/sessionLastSeen'
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatScheduledTooltipDetail } from '@/lib/scheduledTime'
 import { getCodexImportedAt, subscribeCodexImportedSessions } from '@/lib/codexImportedSessions'
@@ -90,6 +90,8 @@ export function SessionRowSummary(props: {
     attentionTooltipId?: string
     /** Recompute local unread attention when the session-list watermark changes. */
     lastSeenVersion?: number
+    /** Read state for the whole render, so a row does not re-read the store. */
+    readStateSnapshot?: SessionReadStateSnapshot
     scheduleTooltipId?: string
     className?: string
     /** Rows inside the pinned "in progress" section skip the text label (dot only). */
@@ -113,6 +115,7 @@ export function SessionRowSummary(props: {
         nestedTooltips = true,
         attentionTooltipId: attentionTooltipIdProp,
         lastSeenVersion,
+        readStateSnapshot,
         scheduleTooltipId: scheduleTooltipIdProp,
         className,
         inRunningSection = false,
@@ -130,11 +133,11 @@ export function SessionRowSummary(props: {
         () => showDetailedStatus
             ? classifySessionAttention(s, {
                 selected,
-                lastSeenAt: getSessionLastSeenAt(s.id),
-                manualUnreadAt: getSessionManualUnreadAt(s.id, s.readState),
+                lastSeenAt: snapshotLastSeenAt(readStateSnapshot, s.id),
+                manualUnreadAt: snapshotManualUnreadAt(readStateSnapshot, s.id, s.readState),
             })
             : null,
-        [s, selected, showDetailedStatus, lastSeenVersion]
+        [s, selected, showDetailedStatus, lastSeenVersion, readStateSnapshot]
     )
     const attentionLabel = attention ? getAttentionLabel(attention, t) : null
     const urgentAttention = attention !== null

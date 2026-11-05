@@ -95,12 +95,14 @@ import {
 import { createSessionComparator, filterSessionsByStatus, getSessionSortKey } from '@/lib/sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from '@/lib/sessionAttention'
 import {
-    getSessionLastSeenAt,
-    getSessionManualUnreadAt,
     getUnreadSessionCount,
     markAllSessionsSeen,
     markSessionUnread,
-    useSessionLastSeenVersion
+    snapshotLastSeenAt,
+    snapshotManualUnreadAt,
+    useSessionLastSeenVersion,
+    useSessionReadStateSnapshot,
+    type SessionReadStateSnapshot
 } from '@/lib/sessionLastSeen'
 import { useSessionRowTooltipIds } from '@/components/HoverTooltip'
 import { formatReopenError } from '@/lib/reopenError'
@@ -961,6 +963,8 @@ const SessionItem = memo(function SessionItem(props: {
     targetMessageId?: string
     targetMessageQuery?: string
     lastSeenVersion: number
+    /** Read state for the whole render, so a row does not re-read the store. */
+    readStateSnapshot?: SessionReadStateSnapshot
 }) {
     const { t } = useTranslation()
     const { addToast } = useToast()
@@ -979,7 +983,8 @@ const SessionItem = memo(function SessionItem(props: {
         contentSearchTruncated,
         targetMessageId,
         targetMessageQuery,
-        lastSeenVersion
+        lastSeenVersion,
+        readStateSnapshot
     } = props
     const { haptic } = usePlatform()
     const [menuOpen, setMenuOpen] = useState(false)
@@ -1130,11 +1135,11 @@ const SessionItem = memo(function SessionItem(props: {
         () => showDetailedStatus
             ? classifySessionAttention(s, {
                 selected,
-                lastSeenAt: getSessionLastSeenAt(s.id),
-                manualUnreadAt: getSessionManualUnreadAt(s.id, s.readState)
+                lastSeenAt: snapshotLastSeenAt(readStateSnapshot, s.id),
+                manualUnreadAt: snapshotManualUnreadAt(readStateSnapshot, s.id, s.readState)
             })
             : null,
-        [s, selected, showDetailedStatus, lastSeenVersion]
+        [s, selected, showDetailedStatus, lastSeenVersion, readStateSnapshot]
     )
     const hasScheduleTooltip = showDetailedStatus && s.futureScheduledMessageCount > 0
     const { attentionId, scheduleId, describedBy } = useSessionRowTooltipIds(
@@ -1164,6 +1169,7 @@ const SessionItem = memo(function SessionItem(props: {
                         nestedTooltips
                         attentionTooltipId={attentionId}
                         lastSeenVersion={lastSeenVersion}
+                        readStateSnapshot={readStateSnapshot}
                         scheduleTooltipId={scheduleId}
                         inRunningSection={inRunningSection}
                         projectLabel={projectLabel}
@@ -1368,12 +1374,14 @@ export function SessionList(props: {
     const lastSeenVersion = useSessionLastSeenVersion()
     // Unread rows stay visible without a filter: collapsed project groups still
     // show them, and the preview limit never hides them.
+    // One snapshot per render keeps the per-row read state out of the store.
+    const readStateSnapshot = useSessionReadStateSnapshot(props.sessions, lastSeenVersion)
     const isSessionUnread = useCallback(
         (session: SessionSummary) => sessionIsUnread(session, {
-            lastSeenAt: getSessionLastSeenAt(session.id),
-            manualUnreadAt: getSessionManualUnreadAt(session.id, session.readState)
+            lastSeenAt: snapshotLastSeenAt(readStateSnapshot, session.id),
+            manualUnreadAt: snapshotManualUnreadAt(readStateSnapshot, session.id, session.readState)
         }),
-        [lastSeenVersion] // eslint-disable-line react-hooks/exhaustive-deps
+        [readStateSnapshot]
     )
     const { pinInProgressSessions } = usePinInProgressSessions()
     const { machineFilter, setMachineFilter } = useSessionListMachineFilter()
@@ -1885,6 +1893,7 @@ export function SessionList(props: {
                                             targetMessageId={contentTargetMessageIdBySessionId.get(s.id)}
                                             targetMessageQuery={contentSearchActive ? normalizedQuery : undefined}
                                             lastSeenVersion={lastSeenVersion}
+                                            readStateSnapshot={readStateSnapshot}
                                         />
                                     ))}
                                 </div>
@@ -1948,6 +1957,7 @@ export function SessionList(props: {
             targetMessageId={contentTargetMessageIdBySessionId.get(s.id)}
             targetMessageQuery={contentSearchActive ? normalizedQuery : undefined}
             lastSeenVersion={lastSeenVersion}
+            readStateSnapshot={readStateSnapshot}
         />
     )
 
@@ -2601,6 +2611,7 @@ export function SessionList(props: {
                                             targetMessageId={contentTargetMessageIdBySessionId.get(s.id)}
                                             targetMessageQuery={contentSearchActive ? normalizedQuery : undefined}
                                             lastSeenVersion={lastSeenVersion}
+                                            readStateSnapshot={readStateSnapshot}
                                         />
                                     ))}
                                 </div>

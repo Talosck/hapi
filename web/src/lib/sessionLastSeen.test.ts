@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     configureSessionReadState, flushSessionReadState, followSessionTail, getSessionLastSeenAt,
-    getSessionManualUnreadAt, getUnreadSessionCount, markAllSessionsSeen,
-    markSessionSeen, markSessionUnread, observeSessionReadStates,
+    getSessionManualUnreadAt, getSessionReadStateSnapshot, getUnreadSessionCount, markAllSessionsSeen,
+    markSessionSeen, markSessionUnread, observeSessionReadStates, snapshotLastSeenAt, snapshotManualUnreadAt,
 } from './sessionLastSeen'
 import type { SessionReadState, SessionReadStateRequest } from '@hapi/protocol'
 
@@ -129,5 +129,38 @@ describe('durable session read state', () => {
         await vi.advanceTimersByTimeAsync(0)
         expect(getSessionLastSeenAt('s')).toBe(2)
         expect(getSessionManualUnreadAt('s')).toBe(0)
+    })
+})
+
+describe('session read state snapshot', () => {
+    it('reads the persisted store once for the whole list', async () => {
+        markSessionSeen('a', 3)
+        markSessionSeen('b', 5)
+        await vi.advanceTimersByTimeAsync(0)
+        const getItem = vi.spyOn(Storage.prototype, 'getItem')
+        const parse = vi.spyOn(JSON, 'parse')
+        const snapshot = getSessionReadStateSnapshot([{ id: 'a' }, { id: 'b' }, { id: 'c' }])
+        expect(snapshot.lastSeenAt).toEqual({ a: 3, b: 5, c: 0 })
+        expect(snapshot.manualUnreadAt).toEqual({ a: null, b: null, c: null })
+        expect(getItem).toHaveBeenCalledTimes(1)
+        expect(parse).not.toHaveBeenCalled()
+    })
+
+    it('keeps the server manual-unread choice per session', () => {
+        const snapshot = getSessionReadStateSnapshot([
+            { id: 'a', readState: server(3, 2, true) },
+            { id: 'b', readState: server(1, 1, false) }
+        ])
+        expect(snapshot.manualUnreadAt).toEqual({ a: 0, b: null })
+        expect(snapshot.lastSeenAt).toEqual({ a: 0, b: 0 })
+    })
+
+    it('falls back to a direct read for a session outside the snapshot', () => {
+        markSessionSeen('a', 3)
+        const snapshot = getSessionReadStateSnapshot([{ id: 'a' }])
+        expect(snapshotLastSeenAt(snapshot, 'a')).toBe(3)
+        expect(snapshotLastSeenAt(snapshot, 'missing')).toBe(0)
+        expect(snapshotManualUnreadAt(snapshot, 'missing')).toBeNull()
+        expect(snapshotManualUnreadAt(undefined, 'missing')).toBeNull()
     })
 })

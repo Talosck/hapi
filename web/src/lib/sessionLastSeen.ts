@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo, useRef, useSyncExternalStore } from 'react'
 import { EMPTY_READ_STATE, mergeReadState, type SessionReadState, type SessionReadStateRequest } from '@hapi/protocol'
 
 type SessionInput = { id: string; contentRevision?: number; readState?: SessionReadState }
@@ -196,6 +196,78 @@ export function getSessionLastSeenSnapshot(): Readonly<Record<string, number>> {
 export function getSessionManualUnreadSnapshot(sessions: readonly SessionInput[] = []): Readonly<Record<string, number | null>> {
     const store = readStore()
     return Object.fromEntries(sessions.map(session => [session.id, effective(store[session.id], session.readState).manualUnread ? 0 : null]))
+}
+
+export type SessionReadStateSnapshot = {
+    /** Read watermark per session id. A missing id reads as 0. */
+    lastSeenAt: Readonly<Record<string, number>>
+    /** Manual-unread marker per session id: 0 means unread, null means read. */
+    manualUnreadAt: Readonly<Record<string, number | null>>
+}
+
+/**
+ * Read state for a whole render in one pass over the persisted store. The
+ * sidebar asks for read state per row, and a per-row read walks the store
+ * again, so the cost grows with rows x store size.
+ */
+export function getSessionReadStateSnapshot(sessions: readonly SessionInput[]): SessionReadStateSnapshot {
+    const store = readStore()
+    const lastSeenAt: Record<string, number> = {}
+    const manualUnreadAt: Record<string, number | null> = {}
+    for (const session of sessions) {
+        const entry = store[session.id]
+        lastSeenAt[session.id] = effective(entry).readRevision
+        manualUnreadAt[session.id] = effective(entry, session.readState).manualUnread ? 0 : null
+    }
+    return { lastSeenAt, manualUnreadAt }
+}
+
+function sameReadStateSnapshot(a: SessionReadStateSnapshot, b: SessionReadStateSnapshot): boolean {
+    const lastSeenIds = Object.keys(b.lastSeenAt)
+    if (Object.keys(a.lastSeenAt).length !== lastSeenIds.length) return false
+    for (const id of lastSeenIds) {
+        if (a.lastSeenAt[id] !== b.lastSeenAt[id]) return false
+    }
+    const manualIds = Object.keys(b.manualUnreadAt)
+    if (Object.keys(a.manualUnreadAt).length !== manualIds.length) return false
+    for (const id of manualIds) {
+        if (a.manualUnreadAt[id] !== b.manualUnreadAt[id]) return false
+    }
+    return true
+}
+
+/**
+ * Snapshot for the current render, keeping the previous object while the
+ * content is unchanged. The session array is rebuilt whenever any session
+ * changes, and a fresh snapshot object would re-render every memoized row.
+ */
+export function useSessionReadStateSnapshot(
+    sessions: readonly SessionInput[],
+    version: number
+): SessionReadStateSnapshot {
+    const computed = useMemo(() => getSessionReadStateSnapshot(sessions), [sessions, version])
+    const previousRef = useRef<SessionReadStateSnapshot | null>(null)
+    if (!previousRef.current || !sameReadStateSnapshot(previousRef.current, computed)) {
+        previousRef.current = computed
+    }
+    return previousRef.current
+}
+
+/** Read watermark for one session, taken from the snapshot when it has one. */
+export function snapshotLastSeenAt(snapshot: SessionReadStateSnapshot | undefined, sessionId: string): number {
+    const value = snapshot?.lastSeenAt[sessionId]
+    return value === undefined ? getSessionLastSeenAt(sessionId) : value
+}
+
+/** Manual-unread marker for one session, taken from the snapshot when it has one. */
+export function snapshotManualUnreadAt(
+    snapshot: SessionReadStateSnapshot | undefined,
+    sessionId: string,
+    serverState?: SessionReadState
+): number | null {
+    if (!snapshot) return getSessionManualUnreadAt(sessionId, serverState)
+    const value = snapshot.manualUnreadAt[sessionId]
+    return value === undefined ? getSessionManualUnreadAt(sessionId, serverState) : value
 }
 export function markSessionSeen(sessionId: string, readRevision: number, observedVersion?: number): void {
     if (!Number.isSafeInteger(readRevision) || readRevision < 0) return
