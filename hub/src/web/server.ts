@@ -45,6 +45,7 @@ import type { Server as SocketEngine } from '@socket.io/bun-engine'
 import { jwtVerify } from 'jose'
 import type { WebSocketData } from '@socket.io/bun-engine'
 import { loadEmbeddedAssetMap, type EmbeddedWebAsset } from './embeddedAssets'
+import { serveEmbeddedAsset, staticCacheHeaders } from './staticAssets'
 import { isBunCompiled } from '../utils/bunCompiled'
 import type { Store } from '../store'
 
@@ -205,20 +206,22 @@ function findWebappDistDir(): { distDir: string; indexHtmlPath: string } {
     return { distDir, indexHtmlPath: join(distDir, 'index.html') }
 }
 
-function serveEmbeddedAsset(asset: EmbeddedWebAsset): Response {
-    const headers: Record<string, string> = {
-        'Content-Type': asset.mimeType
+/** Apply the static cache policy to a response that was produced elsewhere
+ * (the dev-mode `serveStatic` branch). The logical path decides the policy, so
+ * the SPA fallback is treated as the index shell and never cached. */
+function withStaticCacheHeaders(response: Response | void, logicalPath: string): Response | void {
+    // `serveStatic` returns void when it handed the request to the next
+    // middleware instead of answering it.
+    if (!response || response.status !== 200) return response;
+    const headers = new Headers(response.headers);
+    for (const [key, value] of Object.entries(staticCacheHeaders(logicalPath))) {
+        headers.set(key, value);
     }
-
-    if (asset.path === '/sw.js') {
-        headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
-        headers['CDN-Cache-Control'] = 'no-store'
-        headers['Cloudflare-CDN-Cache-Control'] = 'no-store'
-    }
-
-    return new Response(Bun.file(asset.sourcePath), {
+    return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
         headers
-    })
+    });
 }
 
 function createWebApp(options: {
@@ -370,7 +373,7 @@ from GitHub Pages instead of through the relay tunnel.
 
             const asset = embeddedAssetMap.get(c.req.path)
             if (asset) {
-                return serveEmbeddedAsset(asset)
+                return await serveEmbeddedAsset(asset, c.req.header('Accept-Encoding'))
             }
 
             return await next()
@@ -382,7 +385,7 @@ from GitHub Pages instead of through the relay tunnel.
                 return
             }
 
-            return serveEmbeddedAsset(indexHtmlAsset)
+            return await serveEmbeddedAsset(indexHtmlAsset, c.req.header('Accept-Encoding'))
         })
 
         return app
@@ -400,7 +403,10 @@ from GitHub Pages instead of through the relay tunnel.
         return app
     }
 
-    app.use('/assets/*', serveStatic({ root: distDir }))
+    app.use('/assets/*', async (c, next) => {
+        const response = await serveStatic({ root: distDir })(c, next)
+        return withStaticCacheHeaders(response, c.req.path)
+    })
 
     app.use('*', async (c, next) => {
         if (c.req.path.startsWith('/api')) {
@@ -408,7 +414,8 @@ from GitHub Pages instead of through the relay tunnel.
             return
         }
 
-        return await serveStatic({ root: distDir })(c, next)
+        const response = await serveStatic({ root: distDir })(c, next)
+        return withStaticCacheHeaders(response, c.req.path)
     })
 
     app.get('*', async (c, next) => {
@@ -417,7 +424,8 @@ from GitHub Pages instead of through the relay tunnel.
             return
         }
 
-        return await serveStatic({ root: distDir, path: 'index.html' })(c, next)
+        const response = await serveStatic({ root: distDir, path: 'index.html' })(c, next)
+        return withStaticCacheHeaders(response, '/index.html')
     })
 
     return app
