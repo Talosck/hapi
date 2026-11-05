@@ -968,6 +968,12 @@ export function HappyThread(props: {
 
     // Smart scroll state: enabled only while the user is intentionally at the bottom.
     const autoScrollEnabledRef = useRef(true)
+    // A tail reconciliation owns the authoritative window, so an upward
+    // history gesture that lands while it is in flight cannot start a page
+    // request yet. Remember the intent (the user already moved the viewport)
+    // and replay it once the tail settles, otherwise the gesture is silently
+    // dropped and the reader stays stuck in a short tail window.
+    const pendingUpwardIntentRef = useRef(false)
     useEffect(() => {
         onViewModeChangeRef.current = props.onViewModeChange
     }, [props.onViewModeChange])
@@ -976,6 +982,15 @@ export function HappyThread(props: {
     }, [props.hasMoreMessages])
     useEffect(() => {
         isSyncingTailRef.current = props.isSyncingTail
+        if (props.isSyncingTail || !pendingUpwardIntentRef.current) return
+        // The flag is only armed while a tail reconciliation blocks the
+        // gesture, and that reconciliation has just finished, so consume it
+        // unconditionally rather than leaving it armed for an unrelated later
+        // scroll event.
+        pendingUpwardIntentRef.current = false
+        if (isLoadingMoreRef.current || pendingLoadPromiseRef.current) return
+        if (!needsViewportCoverageRef.current()) return
+        void requestOlderRef.current('user')
     }, [props.isSyncingTail])
     useLayoutEffect(() => {
         isLoadingMoreRef.current = props.isLoadingMoreMessages
@@ -1772,6 +1787,10 @@ export function HappyThread(props: {
             || initialScrollSessionRef.current === props.sessionId
             || props.isSyncingTail
             || props.rawMessagesCount === 0
+            // The reader already left the bottom (or a pending older-page
+            // restore owns the position while the tail candidate refreshes).
+            // Pinning here would undo an explicit upward gesture.
+            || !autoScrollEnabledRef.current
             || pendingScrollRef.current
         ) {
             return
@@ -2279,6 +2298,11 @@ export function HappyThread(props: {
             || isLoadingMoreRef.current
             || !viewportRef.current
         ) {
+            if (source === 'user' && isSyncingTailRef.current) {
+                // Only a tail reconciliation can replace the whole window. An
+                // in-flight older page is already the page this gesture wants.
+                pendingUpwardIntentRef.current = true
+            }
             return Promise.resolve('transient-stop')
         }
         if (!hasMoreMessagesRef.current) {
