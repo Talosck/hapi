@@ -57,6 +57,7 @@ export interface HapiMcpBridgeOptions {
      * publishes itself replaces it.
      */
     titleMode?: 'rename' | 'placeholder';
+    onChangeTitle?: (title: string) => void;
     /** Session project cwd for relative spawn_peer directories (Codex --cd aware). */
     workingDirectory?: string;
     skillLookup?: {
@@ -94,6 +95,7 @@ export async function buildHapiMcpBridge(
         emitTitleSummary: options.emitTitleSummary,
         enableChangeTitle: options.enableChangeTitle,
         titleMode: options.titleMode,
+        onChangeTitle: options.onChangeTitle,
         workingDirectory: options.workingDirectory ?? options.skillLookup?.workingDirectory,
         skillLookup: options.skillLookup
     });

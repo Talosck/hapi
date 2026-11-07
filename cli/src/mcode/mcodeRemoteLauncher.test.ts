@@ -229,6 +229,7 @@ function createSession(messages: QueuedMessage[] = [], permissionMode: 'default'
         sendSessionEvent: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         updateAgentState: vi.fn(),
+        getMetadata: vi.fn(() => null),
         updateMetadata: vi.fn(),
         emitMessagesConsumed: vi.fn(),
         emitMessagesReleased: vi.fn(),
@@ -284,6 +285,7 @@ function createScriptedSession() {
         sendSessionEvent: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         updateAgentState: vi.fn(),
+        getMetadata: vi.fn(() => null),
         updateMetadata: vi.fn(),
         emitMessagesConsumed: vi.fn(),
         emitMessagesReleased: vi.fn(),
@@ -337,6 +339,7 @@ function createBlockingSession() {
         sendSessionEvent: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         updateAgentState: vi.fn(),
+        getMetadata: vi.fn(() => null),
         updateMetadata: vi.fn(),
         emitMessagesConsumed: vi.fn(),
         emitMessagesReleased: vi.fn(),
@@ -375,6 +378,7 @@ function createSteerSession() {
         sendSessionEvent: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         updateAgentState: vi.fn(),
+        getMetadata: vi.fn(() => null),
         updateMetadata: vi.fn(),
         emitMessagesConsumed: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
@@ -1859,6 +1863,7 @@ describe('mcodeRemoteLauncher abort handling', () => {
             sendSessionEvent: vi.fn(),
             sendClaudeSessionMessage: vi.fn(),
             updateAgentState: vi.fn(),
+            getMetadata: vi.fn(() => null),
             updateMetadata: vi.fn()
         }
         const session = {
@@ -1957,6 +1962,7 @@ describe('mcodeRemoteLauncher abort handling', () => {
             sendSessionEvent: vi.fn(),
             sendClaudeSessionMessage: vi.fn(),
             updateAgentState: vi.fn(),
+            getMetadata: vi.fn(() => null),
             updateMetadata: vi.fn(),
             emitMessagesConsumed: vi.fn(),
             emitMessagesReleased: vi.fn(),

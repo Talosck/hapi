@@ -262,6 +262,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             case 'tool_result':
             case 'plan':
             case 'plan_document':
+            case 'round_summary':
                 break
             default: {
                 const _exhaustive: never = message

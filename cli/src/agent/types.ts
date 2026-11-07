@@ -44,6 +44,24 @@ export type PlanDocument = {
     content: string;
 };
 
+export type AgentRoundModelUsage = {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadInputTokens: number;
+    cacheCreationInputTokens: number;
+};
+
+export type AgentRoundSummary = {
+    usage: AgentRoundModelUsage;
+    modelUsage: Record<string, AgentRoundModelUsage>;
+    totalCostUsd?: number;
+    numTurns: number;
+    durationMs: number;
+    /** Assistant output + reasoning and provider-active time, excluding tools/compaction. */
+    generationMs?: number;
+    generationOutputTokens?: number;
+};
+
 export type AgentMessage =
     | { type: 'text'; text: string; id?: string; live?: boolean; streamSnapshot?: boolean }
     | { type: 'reasoning'; text: string; id?: string; live?: boolean }
@@ -73,6 +91,7 @@ export type AgentMessage =
     | { type: 'plan_document'; plan: PlanDocument }
     | { type: 'generated_image'; imageId: string; fileName: string; mimeType: string; source?: InlineMediaSource }
     | { type: 'turn_complete'; stopReason: string }
+    | { type: 'round_summary'; summary: AgentRoundSummary }
     | { type: 'error'; message: string };
 
 export type PermissionOption = {

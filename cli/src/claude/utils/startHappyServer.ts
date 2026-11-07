@@ -49,6 +49,7 @@ type StartHappyServerOptions = {
      */
     emitTitleSummary?: boolean;
     enableChangeTitle?: boolean;
+    onChangeTitle?: (title: string) => void;
     /**
      * How change_title writes the title.
      *
@@ -116,7 +117,8 @@ function createHapiMcpServer(
     enableChangeTitle: boolean,
     titleMode: 'rename' | 'placeholder',
     skillLookup: StartHappyServerOptions['skillLookup'],
-    workingDirectory: string | undefined
+    workingDirectory: string | undefined,
+    onChangeTitle?: StartHappyServerOptions['onChangeTitle']
 ): McpServer {
     const handler = async (title: string) => {
         logger.debug('[hapiMCP] Changing title to:', title);
@@ -157,6 +159,15 @@ function createHapiMcpServer(
             // The ACK carries the Hub's preserved title and lock.
             if (client.getMetadata()?.titleLocked) {
                 return { success: false, error: 'Session title is locked by the user. Only the user can unlock it.' };
+            }
+            if (onChangeTitle) {
+                onChangeTitle(normalizeSessionDisplayTitle(title)!);
+                if (!await client.flushMetadata()) {
+                    return { success: false, error: 'Title update could not be confirmed by the Hub.' };
+                }
+                if (client.getMetadata()?.titleLocked) {
+                    return { success: false, error: 'Session title is locked by the user. Only the user can unlock it.' };
+                }
             }
             return { success: true };
         } catch (error) {
@@ -467,7 +478,7 @@ function createHapiMcpServer(
                         {
                             type: 'text' as const,
                             text: result.delivery === 'accepted'
-                                ? `Accepted for ${result.sessionId}${result.resumed ? ' (resumed)' : ''} (${result.name}) localId=${result.localId} — delivery shows in the recipient chat when its runtime consumes it`
+                                ? `Accepted for ${result.sessionId}${result.resumed ? ' (resumed)' : ''} (${result.name}) localId=${result.localId} — delivery shows in the recipient chat when its runtime consumes it${result.steerNote ? ` (${result.steerNote})` : ''}`
                                 : `${result.delivery} to ${result.sessionId}${result.resumed ? ' (resumed)' : ''} (${result.name}) localId=${result.localId}`,
                         },
                     ],
@@ -721,7 +732,8 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
             enableChangeTitle,
             titleMode,
             options.skillLookup,
-            options.workingDirectory
+            options.workingDirectory,
+            options.onChangeTitle
         );
         const transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),

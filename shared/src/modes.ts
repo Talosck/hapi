@@ -237,6 +237,23 @@ export function getCodexCollaborationModeOptions(): CodexCollaborationModeOption
     }))
 }
 
+type SteeringSessionMetadata = {
+    flavor?: string | null
+    cursorSessionId?: string | null
+    cursorSessionProtocol?: 'acp' | 'stream-json' | null
+}
+
+type SteeringSessionState = {
+    metadata?: SteeringSessionMetadata | null
+    thinking?: boolean
+    agentState?: { steeringActive?: boolean | null } | null
+}
+
+type SteeringCapability = {
+    activeTurnState: 'thinking' | 'steeringActive'
+    supportsSession?: (metadata: SteeringSessionMetadata) => boolean
+}
+
 /**
  * Flavors that can deliver a queued message into an active turn on demand
  * (per-message "Steer" from the waiting queue), without waiting for full-turn end.
@@ -258,52 +275,50 @@ export function getCodexCollaborationModeOptions(): CodexCollaborationModeOption
  */
 export const STEERING_SUPPORTED_FLAVORS = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'mcode'] as const
 
-/**
- * The flavors that steer every session of that flavor, with no per-session
- * condition.
- *
- * Derived from {@link STEERING_SUPPORTED_FLAVORS} so that adding a flavor to
- * the whitelist is enough — the session gate below used to carry its own
- * hardcoded list, so a new flavor in the constant silently did nothing.
- *
- * `cursor` is deliberately not here: its ACP sessions steer, but legacy
- * stream-json sessions cannot (see {@link isSteeringSupportedForSession}).
- */
-const STEERING_UNCONDITIONAL_FLAVORS = STEERING_SUPPORTED_FLAVORS.filter(
-    (flavor): flavor is Exclude<(typeof STEERING_SUPPORTED_FLAVORS)[number], 'cursor'> => flavor !== 'cursor'
-)
+type SteeringFlavor = typeof STEERING_SUPPORTED_FLAVORS[number]
+
+// Keep protocol restrictions and the runtime's active-turn signal together so
+// peer senders and the waiting queue do not need their own flavor branches.
+const STEERING_CAPABILITIES = {
+    claude: { activeTurnState: 'steeringActive' },
+    codex: { activeTurnState: 'steeringActive' },
+    cursor: {
+        activeTurnState: 'steeringActive',
+        supportsSession: (metadata: SteeringSessionMetadata) =>
+            metadata.cursorSessionProtocol !== 'stream-json'
+            && (Boolean(metadata.cursorSessionProtocol) || !metadata.cursorSessionId)
+    },
+    opencode: { activeTurnState: 'steeringActive' },
+    pi: { activeTurnState: 'thinking' },
+    mcode: { activeTurnState: 'steeringActive' }
+} satisfies Record<SteeringFlavor, SteeringCapability>
+
+function getSteeringCapability(flavor?: string | null): SteeringCapability | undefined {
+    if (!flavor || !Object.hasOwn(STEERING_CAPABILITIES, flavor)) return undefined
+    return STEERING_CAPABILITIES[flavor as SteeringFlavor]
+}
 
 export function isSteeringSupportedForFlavor(flavor?: string | null): boolean {
-    return (STEERING_SUPPORTED_FLAVORS as readonly string[]).includes(flavor ?? '')
+    return getSteeringCapability(flavor) !== undefined
 }
 
 /**
- * Session-aware steer gate. Prefer this over {@link isSteeringSupportedForFlavor}
- * when metadata is available: legacy Cursor stream-json sessions advertise
- * flavor `cursor` but cannot steer.
- *
- * Matches CLI legacy detection: explicit `stream-json`, or a pre-ACP session
- * that has `cursorSessionId` without `cursorSessionProtocol: 'acp'`.
+ * Session-aware steer gate. Legacy Cursor stream-json sessions advertise
+ * flavor `cursor` but cannot steer, including pre-ACP sessions with only an id.
+ * Native admission and remote-control checks remain the caller's responsibility.
  */
-export function isSteeringSupportedForSession(metadata?: {
-    flavor?: string | null
-    cursorSessionId?: string | null
-    cursorSessionProtocol?: 'acp' | 'stream-json' | null
-} | null): boolean {
-    const flavor = metadata?.flavor
-    if (!flavor || !isSteeringSupportedForFlavor(flavor)) {
-        return false
-    }
-    if ((STEERING_UNCONDITIONAL_FLAVORS as readonly string[]).includes(flavor)) {
-        return true
-    }
-    // The remaining flavors steer only for some of their sessions. Today that
-    // is Cursor alone, so the checks below are the Cursor legacy ones.
-    if (metadata?.cursorSessionProtocol === 'stream-json') {
-        return false
-    }
-    if (!metadata?.cursorSessionProtocol && metadata?.cursorSessionId) {
-        return false
-    }
-    return true
+export function isSteeringSupportedForSession(metadata?: SteeringSessionMetadata | null): boolean {
+    const capability = getSteeringCapability(metadata?.flavor)
+    return capability !== undefined && (capability.supportsSession?.(metadata ?? {}) ?? true)
+}
+
+/**
+ * Whether the provider reports an active steerable turn. This does not imply
+ * that the session is active, remotely controlled, or will accept a native steer.
+ */
+export function hasActiveSteeringTurn(session: SteeringSessionState): boolean {
+    if (!isSteeringSupportedForSession(session.metadata)) return false
+    return getSteeringCapability(session.metadata?.flavor)?.activeTurnState === 'thinking'
+        ? session.thinking === true
+        : session.agentState?.steeringActive === true
 }

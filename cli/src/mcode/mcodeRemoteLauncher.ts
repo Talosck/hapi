@@ -2465,6 +2465,8 @@ class McodeRemoteLauncher extends RemoteLauncherBase {
                 break;
             case 'usage':
                 break;
+            case 'round_summary':
+                break;
             default: {
                 const _exhaustive: never = message;
                 return _exhaustive;
