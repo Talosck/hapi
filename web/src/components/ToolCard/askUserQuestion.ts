@@ -22,6 +22,8 @@ export type AskUserQuestionQuestion = {
      * treated as required, which is the safe default.
      */
     required: boolean
+    /** False when the agent's form takes no typed answer; absent (older messages) means allowed. */
+    allowFreeText: boolean
 }
 
 export type AskUserQuestionQuestionInfo = {
@@ -67,7 +69,8 @@ export function parseAskUserQuestionInput(input: unknown): { questions: AskUserQ
             question,
             options,
             multiSelect,
-            required
+            required,
+            allowFreeText: raw.allowFreeText !== false
         })
     }
 

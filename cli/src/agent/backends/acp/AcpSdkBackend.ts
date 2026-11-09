@@ -1,5 +1,5 @@
 import type { AgentFlavor } from '@hapi/protocol';
-import type { AgentBackend, AgentMessage, AgentSessionConfig, PermissionRequest, PermissionResponse, PromptContent } from '@/agent/types';
+import type { AgentBackend, AgentMessage, AgentSessionConfig, FormElicitationRequest, FormElicitationResponse, PermissionRequest, PermissionResponse, PromptContent } from '@/agent/types';
 import { asString, isObject } from '@hapi/protocol';
 import { AcpStdioTransport, type AcpStderrError } from './AcpStdioTransport';
 import { authHintForFlavor } from './acpAuthHint';
@@ -13,6 +13,11 @@ import packageJson from '../../../../package.json';
 
 type PendingPermission = {
     resolve: (result: { outcome: { outcome: string; optionId?: string } }) => void;
+};
+
+type PendingElicitation = {
+    sessionId: string;
+    settle: (response: FormElicitationResponse) => void;
 };
 
 type AcpPromptUsage = {
@@ -128,6 +133,12 @@ type AcpInitializeResult = {
     };
 };
 
+function userMessageChunkText(update: unknown): string | null {
+    if (!isObject(update) || update.sessionUpdate !== 'user_message_chunk') return null;
+    const content = update.content;
+    return isObject(content) && content.type === 'text' ? asString(content.text) : null;
+}
+
 export class AcpSdkBackend implements AgentBackend {
     private transport: AcpStdioTransport | null = null;
     /** Whether the agent process behind this backend is gone. */
@@ -135,6 +146,8 @@ export class AcpSdkBackend implements AgentBackend {
     private permissionHandler: ((request: PermissionRequest) => void) | null = null;
     private stderrErrorHandler: ((error: AcpStderrError) => void) | null = null;
     private readonly pendingPermissions = new Map<string, PendingPermission>();
+    private formElicitationHandler: ((request: FormElicitationRequest) => Promise<FormElicitationResponse>) | null = null;
+    private readonly pendingElicitations = new Set<PendingElicitation>();
     private readonly sessionModelsMetadata = new Map<string, AcpSessionModelsMetadata>();
     private readonly sessionConfigOptions = new Map<string, AcpConfigOptionDescriptor[]>();
     private readonly sessionInfoRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -166,6 +179,7 @@ export class AcpSdkBackend implements AgentBackend {
     private promptUsageCallback: ((msg: AgentMessage) => void) | null = null;
     private usageUpdateListener: ((msg: AgentMessage) => void) | null = null;
     private sessionInfoUpdateListener: ((update: AcpSessionInfoUpdate) => void) | null = null;
+    private userMessageChunkListener: ((text: string) => void) | null = null;
     /** Fired on foreground ACP state / permission so launchers can bump hub thinking (#1470). */
     private agentActivityListener: ((thinking: boolean) => void) | null = null;
     /** Debounce timer for state_update running → thinking (#1502 chatter). */
@@ -236,6 +250,13 @@ export class AcpSdkBackend implements AgentBackend {
          * child in the background).
          */
         childSessionUpdates?: boolean;
+        /**
+         * Advertise `elicitation.form` so the agent may ask the user structured
+         * questions through `elicitation/create`. Opt-in because the handler
+         * for that request is flavor specific; without a handler the agent
+         * would wait on a request nobody answers.
+         */
+        elicitationForm?: boolean;
         textChunkMode?: AcpTextChunkMode;
         flavor?: AgentFlavor;
         /**
@@ -314,13 +335,25 @@ export class AcpSdkBackend implements AgentBackend {
             return await this.handlePermissionRequest(params, requestId);
         });
 
+        // Advertise the elicitation modes the caller asked for. Two option
+        // shapes reach this point: `elicitation: { form?, url? }` (mcode) and
+        // `elicitationForm` (agy, upstream). Both end up in the same
+        // capability object, so a backend that opts into one never loses the
+        // other.
         const elicitation = this.options.elicitation;
-        const elicitationCapability = elicitation && (elicitation.form || elicitation.url)
+        const elicitationCapability = (elicitation && (elicitation.form || elicitation.url))
+            || this.options.elicitationForm
             ? {
-                ...(elicitation.form ? { form: {} } : {}),
-                ...(elicitation.url ? { url: {} } : {})
+                ...(elicitation?.form || this.options.elicitationForm ? { form: {} } : {}),
+                ...(elicitation?.url ? { url: {} } : {})
             }
             : undefined;
+
+        if (this.options.elicitationForm) {
+            this.transport.registerRequestHandler('elicitation/create', async (params) => {
+                return await this.handleElicitationRequest(params);
+            });
+        }
 
         const response = await withRetry(
             () => this.transport!.sendRequest('initialize', {
@@ -898,6 +931,11 @@ export class AcpSdkBackend implements AgentBackend {
         this.sessionInfoUpdateListener = listener;
     }
 
+    /** Called in order with agent output: text buffered before an echo is flushed first. */
+    setUserMessageChunkListener(listener: ((text: string) => void) | null): void {
+        this.userMessageChunkListener = listener;
+    }
+
     /**
      * Registers a listener for agent-specific notifications that arrive next to
      * `session/update` (e.g. MiniMax Code's `mcode/session/*` extensions).
@@ -982,7 +1020,17 @@ export class AcpSdkBackend implements AgentBackend {
         sessionId: string,
         content: PromptContent[],
         onUpdate: (msg: AgentMessage) => void,
-        options?: { onPromptSent?: () => void }
+        // Two callback shapes reach this point: `onPromptSent` (mcode) and
+        // `onSent`/`onAnswered` (agy). Both are optional and independent, so
+        // a caller can use either or both.
+        options?: {
+            /** The request is on the wire; the caller owns the message now. */
+            onPromptSent?: () => void;
+            /** The request was handed to the agent. */
+            onSent?: () => void;
+            /** The agent answered (or the request failed). */
+            onAnswered?: () => void;
+        }
     ): Promise<void> {
         if (!this.transport) {
             throw new Error('ACP transport not initialized');
@@ -1037,9 +1085,11 @@ export class AcpSdkBackend implements AgentBackend {
                 // after the agent registered the turn. That is what lets a
                 // caller cancel a turn it has just started.
                 options?.onPromptSent?.();
+                options?.onSent?.();
                 response = await request;
             } finally {
                 this.promptRequestInFlight = false;
+                options?.onAnswered?.();
             }
 
             stopReason = isObject(response) ? asString(response.stopReason) : null;
@@ -1123,6 +1173,9 @@ export class AcpSdkBackend implements AgentBackend {
         }
 
         this.transport.sendNotification('session/cancel', { sessionId });
+        // The agent keeps waiting on an unanswered form until its request is
+        // answered, so cancelling the prompt must settle the form too.
+        this.settlePendingElicitations(sessionId);
     }
 
     /**
@@ -1175,8 +1228,14 @@ export class AcpSdkBackend implements AgentBackend {
      * Separates transport dispatch from prompt completion so callers can commit
      * queue state only after stdin accepted the request without waiting for the turn.
      */
-    beginSoftSteerPrompt(sessionId: string, content: PromptContent[]): {
+    beginSoftSteerPrompt(sessionId: string, content: PromptContent[], options?: {
+        // Agents that answer each request with its own share (Antigravity)
+        // need every response's usage to total the turn.
+        onUsage?: (usage: Extract<AgentMessage, { type: 'usage' }>) => void;
+    }): {
         dispatched: Promise<void>;
+        /** Settles when the agent answers, before late output is drained. */
+        answered: Promise<void>;
         /** Resolves with the ACP stopReason (`cancelled` after session/cancel). */
         completed: Promise<string | null>;
     } {
@@ -1196,6 +1255,16 @@ export class AcpSdkBackend implements AgentBackend {
         const completed = (async () => {
             try {
                 const response = await request.completed;
+                const usage = options?.onUsage ? this.extractPromptUsage(response) : null;
+                if (usage) {
+                    const context = this.readLatestUsageUpdate();
+                    options?.onUsage?.({
+                        type: 'usage',
+                        ...usage,
+                        contextTokens: context?.contextTokens,
+                        contextWindow: context?.contextWindow
+                    });
+                }
                 return isObject(response) ? asString(response.stopReason) : null;
             } finally {
                 try {
@@ -1213,10 +1282,15 @@ export class AcpSdkBackend implements AgentBackend {
         })();
 
         void completed.catch((error) => {
-            logger.warn('[ACP] soft-steer session/prompt failed', error);
+            // An Error logs as `{}`.
+            logger.warn('[ACP] soft-steer session/prompt failed', {
+                message: error instanceof Error ? error.message : String(error),
+                code: (error as { code?: unknown } | null)?.code
+            });
         });
 
-        return { dispatched: request.dispatched, completed };
+        const answered = request.completed.then(() => {}, () => {});
+        return { dispatched: request.dispatched, answered, completed };
     }
 
     async respondToPermission(
@@ -1247,6 +1321,55 @@ export class AcpSdkBackend implements AgentBackend {
 
     onPermissionRequest(handler: (request: PermissionRequest) => void): void {
         this.permissionHandler = handler;
+    }
+
+    onFormElicitation(handler: (request: FormElicitationRequest) => Promise<FormElicitationResponse>): void {
+        this.formElicitationHandler = handler;
+    }
+
+    private settlePendingElicitations(sessionId?: string): void {
+        for (const pending of Array.from(this.pendingElicitations)) {
+            if (sessionId === undefined || pending.sessionId === sessionId) {
+                pending.settle({ action: 'cancel' });
+            }
+        }
+    }
+
+    private async handleElicitationRequest(params: unknown): Promise<FormElicitationResponse> {
+        const cancel: FormElicitationResponse = { action: 'cancel' };
+        if (!isObject(params) || params.mode !== 'form' || !this.formElicitationHandler) {
+            return cancel;
+        }
+        const sessionId = asString(params.sessionId);
+        if (!sessionId || !isObject(params.requestedSchema)) {
+            return cancel;
+        }
+
+        const request: FormElicitationRequest = {
+            sessionId,
+            ...(asString(params.toolCallId) ? { toolCallId: asString(params.toolCallId) as string } : {}),
+            message: asString(params.message) ?? '',
+            requestedSchema: params.requestedSchema
+        };
+
+        return await new Promise<FormElicitationResponse>((resolve) => {
+            const pending: PendingElicitation = {
+                sessionId,
+                settle: (response) => {
+                    this.pendingElicitations.delete(pending);
+                    resolve(response);
+                }
+            };
+            this.pendingElicitations.add(pending);
+            this.agentActivityListener?.(true);
+            this.formElicitationHandler!(request).then(
+                (response) => pending.settle(response),
+                (error) => {
+                    logger.warn('[ACP] form elicitation handler failed; cancelling', error);
+                    pending.settle(cancel);
+                }
+            );
+        });
     }
 
     onStderrError(handler: (error: AcpStderrError) => void): void {
@@ -1331,6 +1454,10 @@ export class AcpSdkBackend implements AgentBackend {
         return this.promptGeneration;
     }
 
+    isTransportAlive(): boolean {
+        return this.transport?.isAlive() ?? false;
+    }
+
     /** PID of the spawned ACP agent process, when known (used by the opencode v2 REST discovery). */
     getProcessPid(): number | null {
         return this.transport ? this.transport.getProcessPid() : null;
@@ -1391,6 +1518,7 @@ export class AcpSdkBackend implements AgentBackend {
         this.sessionAvailableCommands.clear();
         this.autoPermissionModeEnabled = null;
         this.notifyResponseComplete();
+        this.settlePendingElicitations();
         await this.transport.close();
         this.transport = null;
     }
@@ -1537,9 +1665,14 @@ export class AcpSdkBackend implements AgentBackend {
         // update into the restored handler if earlier async image work kept
         // the queue busy past restore.
         const handler = this.messageHandler;
+        const echoedText = this.userMessageChunkListener ? userMessageChunkText(update) : null;
         this.sessionUpdateQueue = this.sessionUpdateQueue
             .then(async () => {
                 await handler?.handleUpdate(update);
+                if (echoedText !== null) {
+                    handler?.drainBuffers();
+                    this.userMessageChunkListener?.(echoedText);
+                }
             })
             .catch((error) => {
                 logger.debug(

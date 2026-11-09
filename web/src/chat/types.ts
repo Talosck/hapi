@@ -38,6 +38,10 @@ export type RoundModelUsage = {
     contextWindow?: number
 }
 
+export type AgyUsage = Partial<Record<
+    'input_tokens' | 'output_tokens' | 'thinking_tokens' | 'cache_read_tokens' | 'total_tokens', number
+>>
+
 export type RoundSummary = {
     /**
      * Which agent reported the round.
@@ -47,7 +51,8 @@ export type RoundSummary = {
      * Claude reports the turn as a whole and its per-model usage is the
      * session total. The footer reads the right one by asking.
      */
-    provider?: 'codex' | 'claude'
+    provider?: 'codex' | 'claude' | 'agy'
+    agyUsage?: AgyUsage
     turnId?: string
     usage?: UsageData
     modelUsage: Record<string, RoundModelUsage>

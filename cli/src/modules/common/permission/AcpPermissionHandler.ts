@@ -6,6 +6,7 @@ import { logger } from '@/ui/logger'
 import {
     BasePermissionHandler,
     type AutoApprovalDecision,
+    type AutoApprovalRuleSet,
     type PendingPermissionRequest,
     type PermissionCompletion
 } from './BasePermissionHandler'
@@ -18,6 +19,11 @@ export interface AcpPermissionResponseMessage {
     answers?: Record<string, string[]> | Record<string, { answers: string[] }>
 }
 
+export type UserAnswer = {
+    decision: NonNullable<AcpPermissionResponseMessage['decision']>
+    answers?: Record<string, string[]> | Record<string, { answers: string[] }>
+}
+
 export type AcpPermissionHandlerOptions = {
     /**
      * Handles a permission RPC whose request id is not a pending
@@ -26,10 +32,21 @@ export type AcpPermissionHandlerOptions = {
      * when the response was consumed.
      */
     handleMissingResponse?: (response: AcpPermissionResponseMessage) => Promise<boolean>
+    // Agents that title requests with free text (agy: the command
+    // line) turn off the HAPI tool-name hints, which could match it.
+    autoApprovalRules?: AutoApprovalRuleSet
+    // A long-lived agent process outlives mode switches, so automatic
+    // approvals must not leave standing grants behind.
+    autoApproveOnce?: boolean
+    // Questions need the user's answer in every mode.
+    requiresUser?: (request: PermissionRequest) => boolean
+    // Called when a request starts waiting for the user; the returned
+    // callback runs once it is answered (agents timing their own work).
+    onUserWait?: () => () => void
 }
 
-const ALLOW_OPTION_KINDS = ['allow_always', 'allow_once'];
-const REJECT_OPTION_KINDS = ['reject_once', 'reject_always'];
+const ALLOW_OPTION_KINDS = ['allow_always', 'allow_once']
+const REJECT_OPTION_KINDS = ['reject_once', 'reject_always']
 
 function pickOptionId(request: PermissionRequest, preferredKinds: string[]): string | null {
     for (const kind of preferredKinds) {
@@ -71,6 +88,10 @@ function mapDecisionToOutcome(
 /** Shared HAPI permission bridge for ACP agents with one-shot choices. */
 export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionResponseMessage, void> {
     private readonly pendingBackendRequests = new Map<string, PermissionRequest>()
+    private readonly userWaitEnds = new Map<string, () => void>()
+    private readonly userQuestions = new Map<string, (answer: UserAnswer) => void>()
+    // Clients hide a pending request whose id was already completed.
+    private readonly usedIds = new Set<string>()
 
     constructor(
         session: ApiSessionClient,
@@ -89,17 +110,25 @@ export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionRes
             rawInput: request.rawInput
         })
         const toolInput = deriveToolInput(request)
-        const autoDecision = this.resolveAutoApprovalDecision(
-            this.getPermissionMode(),
-            toolName,
-            request.toolCallId
-        )
+        const autoDecision = this.options.requiresUser?.(request)
+            ? null
+            : this.resolveAutoApprovalDecision(
+                this.getPermissionMode(),
+                toolName,
+                request.toolCallId,
+                this.options.autoApprovalRules
+            )
         if (autoDecision) {
-            void this.autoApprove(request, toolName, toolInput, autoDecision)
+            const decision = this.options.autoApproveOnce && autoDecision === 'approved_for_session'
+                ? 'approved'
+                : autoDecision
+            void this.autoApprove(request, toolName, toolInput, decision)
             return
         }
 
         this.pendingBackendRequests.set(request.id, request)
+        this.usedIds.add(request.id)
+        this.startUserWait(request.id)
         this.addPendingRequest(request.id, toolName, toolInput, {
             resolve: () => {},
             reject: () => {}
@@ -131,10 +160,37 @@ export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionRes
         }))
     }
 
+    /**
+     * A question the agent asks the user, shown as `toolName` with `input`.
+     * Never answered automatically, whatever the permission mode.
+     */
+    askUser(id: string, toolName: string, input: unknown): Promise<UserAnswer> {
+        return new Promise((resolve) => {
+            this.userQuestions.set(id, resolve)
+            this.usedIds.add(id)
+            this.startUserWait(id)
+            this.addPendingRequest(id, toolName, input, { resolve: () => {}, reject: () => {} })
+        })
+    }
+
     protected async handlePermissionResponse(
         response: AcpPermissionResponseMessage,
         pending: PendingPermissionRequest<void>
     ): Promise<PermissionCompletion> {
+        const question = this.userQuestions.get(response.id)
+        if (question) {
+            this.userQuestions.delete(response.id)
+            const decision = response.decision ?? (response.approved ? 'approved' : 'denied')
+            this.endUserWait(response.id)
+            question(response.answers ? { decision, answers: response.answers } : { decision })
+            pending.resolve()
+            return {
+                status: response.approved ? 'approved' : 'denied',
+                decision,
+                reason: response.reason,
+                answers: response.answers
+            }
+        }
         const request = this.pendingBackendRequests.get(response.id)
         this.pendingBackendRequests.delete(response.id)
         const decision = response.decision ?? (response.approved ? 'approved' : 'denied')
@@ -145,6 +201,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionRes
         if (request) {
             await this.backend.respondToPermission(request.sessionId, request, mapDecisionToOutcome(request, decision))
         }
+        this.endUserWait(response.id)
         pending.resolve()
 
         return {
@@ -161,7 +218,36 @@ export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionRes
         logger.debug('[ACP] Permission response received for unknown request', response.id)
     }
 
+    private startUserWait(id: string): void {
+        const end = this.options.onUserWait?.()
+        if (end) this.userWaitEnds.set(id, end)
+    }
+
+    private endUserWait(id: string): void {
+        const end = this.userWaitEnds.get(id)
+        this.userWaitEnds.delete(id)
+        end?.()
+    }
+
+    /** Whether a request with this id is open or was already shown. */
+    isUsed(id: string): boolean {
+        return this.usedIds.has(id) || this.pendingRequests.has(id)
+    }
+
+    hasPendingRequests(): boolean {
+        return this.pendingBackendRequests.size > 0 || this.userQuestions.size > 0
+    }
+
     async cancelAll(reason: string): Promise<void> {
+        // Questions first: answering them cannot fail, while a permission
+        // reply can throw once the agent process is gone.
+        const questions = Array.from(this.userQuestions.entries())
+        this.userQuestions.clear()
+        for (const [id, answer] of questions) {
+            this.endUserWait(id)
+            answer({ decision: 'abort' })
+        }
+
         // Only the requests this handler registered may be canceled. The
         // session's request map is shared: another subsystem can publish its
         // own request there (MiniMax Code's ask_user questionnaire does), and
@@ -177,6 +263,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<AcpPermissionRes
         this.pendingBackendRequests.clear()
         for (const request of pending) {
             await this.backend.respondToPermission(request.sessionId, request, { outcome: 'cancelled' })
+            this.endUserWait(request.id)
         }
         this.cancelPendingRequests({
             completedReason: reason,
