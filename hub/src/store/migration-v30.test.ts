@@ -39,7 +39,7 @@ describe('schema migration v29 to v30', () => {
               AND stream_key = ?
         `).all('session-id', 'reasoning:stream-1') as Array<{ detail: string }>
 
-        expect(version.user_version).toBe(32)
+        expect(version.user_version).toBe(35)
         expect(columns).toContain('stream_key')
         expect(plan.some((row) => row.detail.includes('idx_messages_stream_key'))).toBe(true)
         migrated.close()
@@ -72,7 +72,7 @@ describe('schema migration v29 to v30', () => {
         const rows = internalDb.prepare('SELECT id, stream_key FROM messages').all() as Array<{ id: string; stream_key: string | null }>
         migrated.close()
 
-        expect(migratedVersion.user_version).toBe(32)
+        expect(migratedVersion.user_version).toBe(35)
         expect(rows).toEqual([{ id: 'message-1', stream_key: null }])
     })
 
@@ -153,7 +153,7 @@ describe('schema migration v30 to v31', () => {
         const rows = internalDb.prepare('SELECT id, stream_key FROM messages').all() as Array<{ id: string; stream_key: string | null }>
         migrated.close()
 
-        expect(version.user_version).toBe(32)
+        expect(version.user_version).toBe(35)
         expect(columns).toContain('stream_key')
         expect(plan.some((row) => row.detail.includes('idx_messages_stream_key'))).toBe(true)
         expect(rows).toEqual([{ id: expect.any(String), stream_key: null }])
@@ -180,7 +180,7 @@ it('creates and backfills search tables when upgrading a base v30 database', () 
         try {
             const internalDb = (migrated as unknown as { db: Database }).db
             const version = internalDb.prepare('PRAGMA user_version').get() as { user_version: number }
-            expect(version.user_version).toBe(32)
+            expect(version.user_version).toBe(35)
             expect(migrated.messages.searchContent('searchable', 'default')[0]?.sessionId).toBe(session.id)
         } finally { migrated.close() }
     } finally { Bun.gc(true); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
@@ -212,7 +212,7 @@ it('upgrades a genuine v26 schema without read-state or search table shortcuts',
         try {
             const internalDb = (migrated as unknown as { db: Database }).db
             const version = internalDb.prepare('PRAGMA user_version').get() as { user_version: number }
-            expect(version.user_version).toBe(32)
+            expect(version.user_version).toBe(35)
             expect(migrated.sessions.getSession(session.id)?.readState).toEqual({ readRevision: 0, manualUnread: false, version: 0 })
             migrated.messages.addMessage(session.id, {
                 role: 'user', content: { type: 'text', text: 'genuine v26 searchable text' }

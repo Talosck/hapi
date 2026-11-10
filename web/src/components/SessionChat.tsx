@@ -126,10 +126,12 @@ import { buildCursorEffortPickerOptionsWithDefaultFirst } from '@/lib/cursorMode
 import { useOpencodeModels } from '@/hooks/queries/useOpencodeModels'
 import { useGrokModels } from '@/hooks/queries/useGrokModels'
 import { useCopilotModels } from '@/hooks/queries/useCopilotModels'
+import { useCopilotReasoningEffortOptions } from '@/hooks/queries/useCopilotReasoningEffortOptions'
 import { useKimiModelsForSession } from '@/hooks/queries/useKimiModelsForSession'
 import { useMcodeModelsForSession } from '@/hooks/queries/useMcodeModelsForSession'
 import { useMcodeApps } from '@/hooks/queries/useMcodeApps'
 import { useMinimaxQuota } from '@/hooks/queries/useMinimaxQuota'
+import { useKimiReasoningEffortOptions } from '@/hooks/queries/useKimiReasoningEffortOptions'
 import { useDshModelsForSession } from '@/hooks/queries/useDshModels'
 import { buildKimiSessionModelOptions } from '@/components/NewSession/grokModels'
 import { buildMcodeSessionModelOptions } from '@/components/NewSession/mcodeModels'
@@ -1252,6 +1254,12 @@ function SessionChatInner(props: SessionChatProps) {
         sessionId: props.session.id,
         enabled: agentFlavor === 'copilot' && props.session.active && !controlledByUser
     })
+    const copilotEffortOptions = useCopilotReasoningEffortOptions({
+        api: props.api,
+        sessionId: props.session.id,
+        model: props.session.model,
+        enabled: agentFlavor === 'copilot' && props.session.active && !controlledByUser
+    })
     const copilotModelOptions = useMemo(() => (
         agentFlavor === 'copilot'
             ? [
@@ -1278,6 +1286,12 @@ function SessionChatInner(props: SessionChatProps) {
         api: props.api,
         sessionId: props.session.id,
         enabled: agentFlavor === 'kimi' && props.session.active
+    })
+    const kimiEffortOptions = useKimiReasoningEffortOptions({
+        api: props.api,
+        sessionId: props.session.id,
+        model: props.session.model,
+        enabled: agentFlavor === 'kimi' && props.session.active && !controlledByUser
     })
     const kimiModelOptions = useMemo(() => (
         agentFlavor === 'kimi' && kimiModelsState.availableModels.length > 0
@@ -2616,7 +2630,11 @@ function SessionChatInner(props: SessionChatProps) {
                                 ? grokEffortState.options
                                 : agentFlavor === 'mcode' && mcodeEffortOptions.length > 0
                                     ? mcodeEffortOptions
-                                    : claudeEffortOptions
+                                : agentFlavor === 'copilot'
+                                ? copilotEffortOptions
+                                : agentFlavor === 'kimi'
+                                ? kimiEffortOptions
+                                : claudeEffortOptions
                         }
                         active={props.session.active}
                         allowSendWhenInactive
@@ -2735,7 +2753,15 @@ function SessionChatInner(props: SessionChatProps) {
                                     ? (props.session.active && !controlledByUser && mcodeEffortOptions.length > 0
                                         ? handleEffortChange
                                         : undefined)
-                                    : handleEffortChange
+                                : agentFlavor === 'copilot'
+                                ? (props.session.active && !controlledByUser && copilotEffortOptions.length > 0
+                                    ? handleEffortChange
+                                    : undefined)
+                                : agentFlavor === 'kimi'
+                                ? (props.session.active && !controlledByUser && kimiEffortOptions.length > 0
+                                    ? handleEffortChange
+                                    : undefined)
+                                : handleEffortChange
                         }
                         serviceTier={effectiveCodexServiceTier}
                         onServiceTierChange={

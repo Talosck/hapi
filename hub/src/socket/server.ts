@@ -45,6 +45,7 @@ export type SocketServerDeps = {
     onMachineAlive?: (payload: { machineId: string; time: number; health?: unknown }) => void
     /** Sets the absolute number of background tasks the session has going. */
     onBackgroundTaskCount?: (sessionId: string, running: number) => void
+    onSessionChildExited?: (payload: { machineId: string; sid: string; pid: number; processStartMarker?: string; time: number; namespace: string }) => void
     onBackgroundTasks?: (sessionId: string, tasks: BackgroundTask[]) => void
     onSessionActivity?: (sessionId: string, updatedAt: number) => void
     onAgentProgress?: (sessionId: string, at: number) => void
@@ -133,6 +134,7 @@ export function createSocketServer(deps: SocketServerDeps): {
         onSessionReady: deps.onSessionReady,
         onSessionEnd: deps.onSessionEnd,
         onMachineAlive: deps.onMachineAlive,
+        onSessionChildExited: deps.onSessionChildExited,
         onWebappEvent: deps.onWebappEvent,
         onBackgroundTaskCount: deps.onBackgroundTaskCount,
         onBackgroundTasks: deps.onBackgroundTasks,

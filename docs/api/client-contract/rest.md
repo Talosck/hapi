@@ -121,7 +121,7 @@ Source: `hub/src/web/routes/sessions.ts`; flavor gates in `shared/src/modes.ts` 
 |---|---|---|
 | `POST /api/sessions/:id/permission-mode` | `{mode: PermissionMode}` | All flavors except `pi` and `dsh` (per-flavor allowed sets in `modes.ts`) |
 | `POST /api/sessions/:id/model` | `{model: string \| {provider, modelId} \| null, effort?: string \| null}` | Flavors with `supportsModelChange` (not `dsh`); remote-only for codex/cursor/grok. Only claude and agy accept `effort` with a model change. |
-| `POST /api/sessions/:id/effort` | `{effort: string \| null}` | agy, claude, grok, pi (`supportsEffort`) |
+| `POST /api/sessions/:id/effort` | `{effort: string \| null}` | agy, claude, copilot, grok, kimi, pi (`supportsEffort`) |
 | `POST /api/sessions/:id/model-reasoning-effort` | `{modelReasoningEffort: string \| null}` | codex, opencode (remote-only) |
 | `POST /api/sessions/:id/service-tier` | `{serviceTier: 'fast' \| 'standard'}` | codex (remote-only) |
 | `POST /api/sessions/:id/collaboration-mode` | `{mode: 'default' \| 'plan'}` | codex (remote-only) |
@@ -155,7 +155,7 @@ The configuration routes in the table above respond `{ok: true}`; apply-failures
 | Method & path | Notes |
 |---|---|
 | `GET /api/sessions/:id/codex-models`, `/opencode-models`, `/cursor-models`, `/grok-models`, `/copilot-models`, `/kimi-models`, `/mcode-models`, `/pi-models` | Active session of the matching flavor; 400 otherwise |
-| `GET /api/sessions/:id/opencode-reasoning-effort-options`, `/grok-reasoning-effort-options` | Same pattern |
+| `GET /api/sessions/:id/opencode-reasoning-effort-options`, `/grok-reasoning-effort-options`, `/copilot-reasoning-effort-options`, `/kimi-reasoning-effort-options` | Same pattern |
 | `GET /api/sessions/:id/mcode-apps` | The apps connected to the session's MiniMax Code installation. Active MiniMax Code session; 400 otherwise. Takes `?forceRefresh=1` to skip the machine's cached catalog. The session scope is the exact one: the agent that runs the session names its own broker, so the answer is about that agent. Answers `{success, apps, auth}` \| `{success: false, error}`. A `{success: false, pending: true, error}` answer means the agent of the session is still starting and has no broker yet: ask again |
 | `GET /api/machines/:id/mcode-apps` | The apps connected to the machine's MiniMax Code installation. Machine-level (pre-spawn pickers), so it answers with whichever MiniMax Code host runs on the machine. Takes `?forceRefresh=1` |
 | `GET /api/sessions/:id/minimax-quota` | The usage window of the MiniMax account the session spends. Answers `{success, quota}` \| `{success: false, error}`; `quota` is `{remainingPercent, resetAtMs, unlimited}` and is `null` when the account has no window or the window could not be read — a missing window is never a share of zero. The credential the window is read with follows the session: a Pi session reads the account of the Pi install (nothing of MiniMax Code is involved), a MiniMax Code session reads the account of its own install. The window belongs to the account, so the machine answers it and the answer is still there when the agent of a session is gone |

@@ -11,6 +11,7 @@ import type { StoredMessage } from './types'
 import { PushStore } from './pushStore'
 import { FcmStore } from './fcmStore'
 import { ScratchlistStore } from './scratchlistStore'
+import { SessionJobsStore } from './sessionJobsStore'
 import { SessionStore } from './sessionStore'
 import { UserStore } from './userStore'
 import { TurnStore } from './turnStore'
@@ -31,6 +32,7 @@ export type {
     StoredPushSubscription,
     StoredFcmDevice,
     StoredScratchlistEntry,
+    StoredSessionJob,
     StoredSession,
     StoredUser,
     VersionedUpdateResult
@@ -41,6 +43,7 @@ export { MessageStore } from './messageStore'
 export { PushStore } from './pushStore'
 export { FcmStore } from './fcmStore'
 export { ScratchlistStore } from './scratchlistStore'
+export { SessionJobsStore } from './sessionJobsStore'
 export { SessionStore } from './sessionStore'
 export { UserStore } from './userStore'
 export { TurnStore } from './turnStore'
@@ -60,9 +63,10 @@ export {
  *
  *  V30 added the message stream key (this branch), V31 the read-state
  *  revisions, V32 the message-content search index. Upstream shipped the
- *  read state as its own V30 and the search index as its own V31, so both
- *  move one step up here. */
-export const SCHEMA_VERSION: number = 32
+ *  read state as its own V30 and the search index as its own V31, then
+ *  added session jobs, the supervisor run fence and the terminal wake —
+ *  upstream V32/V33/V34, which become V33/V34/V35 here. */
+export const SCHEMA_VERSION: number = 35
 const REQUIRED_TABLES = [
     'sessions',
     'machines',
@@ -75,6 +79,7 @@ const REQUIRED_TABLES = [
     'push_subscriptions',
     'fcm_devices',
     'session_scratchlist',
+    'session_jobs',
     'usage_events',
     'usage_scan_state',
     'events',
@@ -94,6 +99,7 @@ export class Store {
     readonly push: PushStore
     readonly fcm: FcmStore
     readonly scratchlist: ScratchlistStore
+    readonly sessionJobs: SessionJobsStore
     readonly usage: UsageStore
     readonly turns: TurnStore
     readonly workGraph: WorkGraphStore
@@ -149,13 +155,10 @@ export class Store {
         this.push = new PushStore(this.db)
         this.fcm = new FcmStore(this.db)
         this.scratchlist = new ScratchlistStore(this.db)
+        this.sessionJobs = new SessionJobsStore(this.db)
         this.usage = new UsageStore(this.db)
         this.turns = new TurnStore(this.db)
         this.workGraph = new WorkGraphStore(this.db)
-    }
-
-    runInTransaction<T>(work: () => T): T {
-        return this.db.transaction(work)()
     }
 
     /**
@@ -365,6 +368,14 @@ export class Store {
         })()
     }
 
+    /**
+     * Run `fn` in one SQLite transaction. Nested `runInTransaction` calls
+     * become savepoints (bun:sqlite). Throw to roll back.
+     */
+    runInTransaction<T>(fn: () => T): T {
+        return this.db.transaction(fn)()
+    }
+
     close(): void {
         if (this.closed) return
         clearCachedStatements(this.db)
@@ -407,6 +418,17 @@ export class Store {
             18: () => this.migrateFromV18ToV19(),
             19: () => this.migrateFromV19ToV20(),
             20: () => this.migrateFromV20ToV21(),
+            // Upstream #1115 dual-pin at v21→v22; #1467 A2A events at v22→v23;
+            // iOS push_key at v23→v24; steer delivery_state at v24→v25;
+            // immediate-queue heartbeat index at v25→v26;
+            // upstream future-scheduled index at v26→v27;
+            // upstream session_turns at v27→v28; last_user_message_at at v28→v29;
+            // this branch's message stream key at v29→v30;
+            // read-state revisions at v30→v31;
+            // message-content search index at v31→v32;
+            // #1404 session_jobs at v32→v33; run_id fence at v33→v34;
+            // #1489 wake-on-terminal at v34→v35
+            // (jobs remapped again after upstream took 28/29/30).
             21: () => this.migrateFromV21ToV22(),
             22: () => this.migrateFromV22ToV23(),
             23: () => this.migrateFromV23ToV24(),
@@ -418,6 +440,9 @@ export class Store {
             29: () => this.migrateFromV29ToV30(),
             30: () => this.migrateFromV30ToV31(),
             31: () => this.migrateFromV31ToV32(),
+            32: () => this.migrateFromV32ToV33(),
+            33: () => this.migrateFromV33ToV34(),
+            34: () => this.migrateFromV34ToV35(),
         })
 
         if (currentVersion === 0) {
@@ -456,6 +481,9 @@ export class Store {
             this.migrateFromV29ToV30()
             this.migrateFromV30ToV31()
             this.migrateFromV31ToV32()
+            this.migrateFromV32ToV33()
+            this.migrateFromV33ToV34()
+            this.migrateFromV34ToV35()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -617,6 +645,29 @@ export class Store {
             );
             CREATE INDEX IF NOT EXISTS idx_session_scratchlist_session_created
                 ON session_scratchlist(session_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS session_jobs (
+                session_id TEXT NOT NULL,
+                job_key TEXT NOT NULL,
+                label TEXT NOT NULL,
+                status TEXT NOT NULL,
+                done REAL,
+                total REAL,
+                remaining REAL,
+                unit TEXT,
+                detail TEXT,
+                run_id TEXT,
+                wake_on_terminal INTEGER NOT NULL DEFAULT 0,
+                wake_prompt TEXT,
+                wake_emitted_run_id TEXT,
+                heartbeat_at INTEGER NOT NULL,
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (session_id, job_key),
+                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_jobs_session_status_updated
+                ON session_jobs(session_id, status, updated_at DESC);
 
             CREATE TABLE IF NOT EXISTS usage_events (
                 session_id TEXT NOT NULL,
@@ -1077,6 +1128,7 @@ export class Store {
     }
 
     private migrateFromV21ToV22(): void {
+        // Upstream #1115 dual-pin columns.
         const columns = this.getSessionColumnNames()
         if (columns.size === 0) return
         if (!columns.has('pinned')) {
@@ -1256,15 +1308,7 @@ export class Store {
      * Rollback: `ALTER TABLE messages DROP COLUMN stream_key; PRAGMA user_version = 29;`
      */
     private migrateFromV29ToV30(): void {
-        const columns = this.getMessageColumnNames()
-        if (columns.size > 0 && !columns.has('stream_key')) {
-            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
-        }
-        this.db.exec(`
-            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
-                ON messages(session_id, stream_key)
-                WHERE stream_key IS NOT NULL;
-        `)
+        this.ensureMessageStreamKey()
         // Rebuild the messages indexes from the table contents. A long-lived
         // database can end up with an index that disagrees with its table
         // ("row N missing from index ..." in PRAGMA integrity_check) after
@@ -1297,15 +1341,7 @@ export class Store {
         // A database that came from upstream never had the stream key, so it
         // arrives here without the column this branch expects. Adding it is
         // idempotent: a database that already has it keeps the rows it wrote.
-        const streamColumns = this.getMessageColumnNames()
-        if (streamColumns.size > 0 && !streamColumns.has('stream_key')) {
-            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
-        }
-        this.db.exec(`
-            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
-                ON messages(session_id, stream_key)
-                WHERE stream_key IS NOT NULL;
-        `)
+        this.ensureMessageStreamKey()
         // Rebuild the messages indexes from the table contents. A database
         // that came from upstream never ran the V29->V30 step, so it never
         // got its REINDEX. A long-lived database can end up with an index
@@ -1318,10 +1354,38 @@ export class Store {
         this.db.exec('REINDEX messages')
     }
 
-    /** v31→v32: create and backfill the message-content search index. */
+    /**
+     * v31→v32: create and backfill the message-content search index.
+     *
+     *  Also ensures the message stream key this branch owns as V29→V30.
+     *  Upstream shipped V31 as its search index, so a database that stopped
+     *  at upstream V31 never ran the stream-key step — without this ensure
+     *  it would reach the new tip without the column.
+     */
     private migrateFromV31ToV32(): void {
         createMessageContentSearchTable(this.db)
         if (this.getMessageColumnNames().size > 0) rebuildMessageContentSearch(this.db)
+        this.ensureMessageStreamKey()
+    }
+
+    /**
+     * The message stream key column and its index, if the messages table has
+     * neither yet.
+     *
+     *  Upstream never shipped this column, so every step that can be the
+     *  first one a database runs has to add it — otherwise an upstream
+     *  database would reach the tip without it.
+     */
+    private ensureMessageStreamKey(): void {
+        const streamColumns = this.getMessageColumnNames()
+        if (streamColumns.size > 0 && !streamColumns.has('stream_key')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN stream_key TEXT')
+        }
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_stream_key
+                ON messages(session_id, stream_key)
+                WHERE stream_key IS NOT NULL;
+        `)
     }
 
     private getSessionColumnNames(): Set<string> {
@@ -1337,6 +1401,77 @@ export class Store {
     private getMessageColumnNames(): Set<string> {
         const rows = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
         return new Set(rows.map((row) => row.name))
+    }
+
+    /**
+     * v32→v33: #1404 session-attached jobs (upstream shipped this as v31→v32).
+     * Also repairs session_turns + last_user_message_at for fork DBs that
+     * previously burned those version numbers on an earlier jobs remap —
+     * both ensures are idempotent.
+     */
+    private migrateFromV32ToV33(): void {
+        this.migrateFromV27ToV28()
+        this.migrateFromV28ToV29()
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS session_jobs (
+                session_id TEXT NOT NULL,
+                job_key TEXT NOT NULL,
+                label TEXT NOT NULL,
+                status TEXT NOT NULL,
+                done REAL,
+                total REAL,
+                remaining REAL,
+                unit TEXT,
+                detail TEXT,
+                wake_on_terminal INTEGER NOT NULL DEFAULT 0,
+                wake_prompt TEXT,
+                wake_emitted_run_id TEXT,
+                heartbeat_at INTEGER NOT NULL,
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (session_id, job_key),
+                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_jobs_session_status_updated
+                ON session_jobs(session_id, status, updated_at DESC);
+        `)
+    }
+
+    /**
+     * v33→v34: supervisor run generation — CAS fence for key reuse (#1424).
+     * Upstream shipped this as v32→v33. Also ensures the message-content
+     * FTS index for fork DBs that already sat at tip 32 (jobs+run_id)
+     * before this merge absorbed upstream v30→v31 search. Also ensures
+     * the read-state columns for older fork tips.
+     */
+    private migrateFromV33ToV34(): void {
+        this.migrateFromV30ToV31()
+        this.migrateFromV31ToV32()
+        const cols = this.db.prepare('PRAGMA table_info(session_jobs)').all() as Array<{ name: string }>
+        if (cols.length > 0 && !cols.some((c) => c.name === 'run_id')) {
+            this.db.exec('ALTER TABLE session_jobs ADD COLUMN run_id TEXT')
+        }
+    }
+
+    /**
+     * v34→v35: tiann/hapi#1489 — opt-in terminal wake + one-shot claim marker.
+     * Upstream shipped this as v33→v34.
+     */
+    private migrateFromV34ToV35(): void {
+        const cols = this.db.prepare('PRAGMA table_info(session_jobs)').all() as Array<{ name: string }>
+        const names = new Set(cols.map((c) => c.name))
+        if (!names.has('wake_on_terminal')) {
+            this.db.exec('ALTER TABLE session_jobs ADD COLUMN wake_on_terminal INTEGER NOT NULL DEFAULT 0')
+        }
+        if (!names.has('wake_prompt')) {
+            this.db.exec('ALTER TABLE session_jobs ADD COLUMN wake_prompt TEXT')
+        }
+        if (!names.has('wake_emitted_run_id')) {
+            this.db.exec('ALTER TABLE session_jobs ADD COLUMN wake_emitted_run_id TEXT')
+        }
+        // A database that reached the tip straight from upstream never ran
+        // the stream-key step, so the last step adds the column and index.
+        this.ensureMessageStreamKey()
     }
 
     private getUserVersion(): number {

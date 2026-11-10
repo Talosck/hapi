@@ -9,7 +9,7 @@ import {
     putShareTransfer,
 } from './lib/shareTransfer'
 import { shareTargetPathname } from './lib/sharePath'
-import { cacheOkResponsesOnly, cacheStaticAssets } from './lib/swCachePolicy'
+import { cacheOkResponsesOnly, cacheStaticAssets, cacheJavaScriptOnly } from './lib/swCachePolicy'
 
 const sharePath = shareTargetPathname()
 
@@ -63,6 +63,33 @@ registerRoute(
             })
         ]
     })
+)
+
+// Optional syntax grammars are loaded on demand and cached after use, so a
+// deploy does not ship them to clients that never open a code block.
+registerRoute(
+    ({ url }) => url.origin === self.location.origin && /\/assets\/shiki-[^/]+\.js$/.test(url.pathname),
+    new CacheFirst({
+        cacheName: 'syntax-grammars',
+        plugins: [
+            cacheJavaScriptOnly,
+            new ExpirationPlugin({
+                maxEntries: 64,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+            })
+        ]
+    })
+)
+
+registerRoute(
+    ({ url }) => url.origin === self.location.origin && /\/assets\/shiki-[^/]+\.js$/.test(url.pathname),
+    new CacheFirst({
+        cacheName: 'syntax-grammars',
+        plugins: [
+            cacheJavaScriptOnly,
+            new ExpirationPlugin({ maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 30 }),
+        ],
+    }),
 )
 
 registerRoute(

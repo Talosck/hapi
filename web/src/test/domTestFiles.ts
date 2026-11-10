@@ -42,6 +42,7 @@ export const DOM_TEST_FILES = [
     'src/hooks/useMinuteTick.test.ts',
     'src/hooks/useNarrowViewport.test.ts',
     'src/hooks/useOpenExternalLinksInNewTab.test.ts',
+    'src/hooks/usePinInProgressSessions.test.ts',
     'src/hooks/usePushNotifications.test.ts',
     'src/hooks/usePwaUpdate.test.ts',
     'src/hooks/useRealtimeDictation.test.ts',

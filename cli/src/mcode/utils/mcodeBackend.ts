@@ -40,6 +40,12 @@ export function createMcodeBackend(): AcpSdkBackend {
         // text buffered so far, which would silently truncate the answer.
         textChunkMode: 'delta',
         flavor: 'mcode',
+        // MiniMax Code publishes its model catalog and its permission policy
+        // as ACP config options, and it re-publishes them whenever the policy
+        // changes under it (the policy is process-scoped). The launcher reads
+        // the options straight from the cache, so the notification has to
+        // refresh it.
+        configOptionUpdates: true,
         // MiniMax Code routes its `ask_user` tool through an ACP
         // `elicitation/create` form request only when the client advertises
         // form elicitation. Without it the questionnaire is dismissed silently

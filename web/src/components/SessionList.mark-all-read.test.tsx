@@ -29,6 +29,8 @@ function makeSession(overrides: Partial<SessionSummary> & { id: string }): Sessi
         nextScheduledAt: null,
         model: null,
         effort: null,
+        attachedJob: null,
+        attachedJobUpdatedAt: 0,
         contentRevision: overrides.updatedAt ?? 0,
         ...overrides
     }
@@ -121,7 +123,9 @@ describe('SessionList mark all as read', () => {
             unreadB: 2200,
             read: 3000
         })
-        expect(screen.queryByRole('dialog')).toBeNull()
+        await waitFor(() => {
+            expect(screen.queryByRole('dialog')).toBeNull()
+        })
     })
 
     it('leaves unread state unchanged when the confirmation is cancelled', () => {
