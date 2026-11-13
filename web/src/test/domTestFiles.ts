@@ -87,4 +87,5 @@ export const DOM_TEST_FILES = [
     'src/lib/use-fue.test.ts',
     'src/lib/use-scratchlist.test.ts',
     'src/routes/sessions/followSupersedingSession.test.ts',
+    'src/router.test.ts',
 ] as const

@@ -1,5 +1,4 @@
 import { trimIdent } from '@/utils/trimIdent';
-import { DISPLAY_TOOLS_PROMPT_HAPI_MCP } from './displayImagePrompt';
 
 /** Shell fallback for `hapi doctor inline-media` only — not injected into agent prompts. */
 export const INLINE_MEDIA_SHELL_FALLBACK = trimIdent(`
@@ -30,15 +29,10 @@ export const INLINE_MEDIA_SHELL_FALLBACK = trimIdent(`
 export const CHANGE_TITLE_TOOL_DESCRIPTION = 'Set the title of the current HAPI chat session. You MUST call this tool exactly once at the start of every new chat, before reading any file, before planning and before any other tool call. Do not skip it and do not postpone it until later. Pass a concise task title (under 20 characters, no quotes and no trailing punctuation). Do not call it again for routine progress, substeps, implementation details or a slightly better wording.';
 
 /**
- * Title + display_image / display_video / display_media instructions for OpenCode first-prompt /
+ * Title instructions for OpenCode first-prompt /
  * hapi-instructions.md. Cursor uses native MCP overlay + tool descriptions instead
  * (no user-turn prepend — that path was prompt-taint).
  */
-const HAPI_MCP_TITLE_INSTRUCTION = trimIdent(`
-    Use the title tool sparingly. For a new chat, call the tool "hapi_change_title" once after the user's initial request is clear, and set a concise task title. Do not rename the chat for routine progress, substeps, implementation details, or a slightly better wording. Rename only when the user's primary objective changes substantially and the existing title would be misleading.
-`);
-
 export const HAPI_MCP_BRIDGE_PROMPT = trimIdent(`
-    ${HAPI_MCP_TITLE_INSTRUCTION}
-    ${DISPLAY_TOOLS_PROMPT_HAPI_MCP}
+    Use the title tool sparingly. For a new chat, call the tool "hapi_change_title" once after the user's initial request is clear, and set a concise task title. Do not rename the chat for routine progress, substeps, implementation details, or a slightly better wording. Rename only when the user's primary objective changes substantially and the existing title would be misleading.
 `);

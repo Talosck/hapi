@@ -39,7 +39,13 @@ export function normalizeNativeSessionTitle(title: unknown): string | null {
         || /^(?:New|Child) session - \d{4}-\d{2}-\d{2}T/i.test(normalizedTitle)) {
         return null;
     }
-    return normalizedTitle.slice(0, NATIVE_SESSION_TITLE_MAX_LENGTH).trim() || null;
+    // The cap counts characters, not UTF-16 units: a title of emoji or other
+    // astral characters must not be cut in the middle of a code point.
+    const characters = Array.from(normalizedTitle);
+    if (characters.length <= NATIVE_SESSION_TITLE_MAX_LENGTH) {
+        return normalizedTitle;
+    }
+    return characters.slice(0, NATIVE_SESSION_TITLE_MAX_LENGTH).join('').trim() || null;
 }
 
 /** Syncs a native agent title into HAPI metadata without creating a chat row. */

@@ -12,6 +12,7 @@ import { PushStore } from './pushStore'
 import { FcmStore } from './fcmStore'
 import { ScratchlistStore } from './scratchlistStore'
 import { SessionJobsStore } from './sessionJobsStore'
+import { SessionRedirectStore } from './sessionRedirectStore'
 import { SessionStore } from './sessionStore'
 import { UserStore } from './userStore'
 import { TurnStore } from './turnStore'
@@ -65,8 +66,9 @@ export {
  *  revisions, V32 the message-content search index. Upstream shipped the
  *  read state as its own V30 and the search index as its own V31, then
  *  added session jobs, the supervisor run fence and the terminal wake —
- *  upstream V32/V33/V34, which become V33/V34/V35 here. */
-export const SCHEMA_VERSION: number = 35
+ *  upstream V32/V33/V34, which become V33/V34/V35 here. Upstream's
+ *  session_redirects (its V35) becomes V36 here. */
+export const SCHEMA_VERSION: number = 36
 const REQUIRED_TABLES = [
     'sessions',
     'machines',
@@ -84,7 +86,8 @@ const REQUIRED_TABLES = [
     'usage_scan_state',
     'events',
     'event_links',
-    'session_turns'
+    'session_turns',
+    'session_redirects'
 ] as const
 
 export class Store {
@@ -100,6 +103,7 @@ export class Store {
     readonly fcm: FcmStore
     readonly scratchlist: ScratchlistStore
     readonly sessionJobs: SessionJobsStore
+    readonly sessionRedirects: SessionRedirectStore
     readonly usage: UsageStore
     readonly turns: TurnStore
     readonly workGraph: WorkGraphStore
@@ -156,6 +160,7 @@ export class Store {
         this.fcm = new FcmStore(this.db)
         this.scratchlist = new ScratchlistStore(this.db)
         this.sessionJobs = new SessionJobsStore(this.db)
+        this.sessionRedirects = new SessionRedirectStore(this.db)
         this.usage = new UsageStore(this.db)
         this.turns = new TurnStore(this.db)
         this.workGraph = new WorkGraphStore(this.db)
@@ -427,7 +432,7 @@ export class Store {
             // read-state revisions at v30→v31;
             // message-content search index at v31→v32;
             // #1404 session_jobs at v32→v33; run_id fence at v33→v34;
-            // #1489 wake-on-terminal at v34→v35
+            // #1489 wake-on-terminal at v34→v35; session_redirects at v35→v36
             // (jobs remapped again after upstream took 28/29/30).
             21: () => this.migrateFromV21ToV22(),
             22: () => this.migrateFromV22ToV23(),
@@ -443,6 +448,7 @@ export class Store {
             32: () => this.migrateFromV32ToV33(),
             33: () => this.migrateFromV33ToV34(),
             34: () => this.migrateFromV34ToV35(),
+            35: () => this.migrateFromV35ToV36(),
         })
 
         if (currentVersion === 0) {
@@ -461,11 +467,13 @@ export class Store {
                 // Backfill any *missing* tables (sessions, machines, ...) that
                 // a partially-built legacy DB may not have yet.
                 this.createSchema()
+                this.ensureUsageScanParserVersion()
                 this.setUserVersion(SCHEMA_VERSION)
                 return
             }
 
             this.createSchema()
+            this.ensureUsageScanParserVersion()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -484,6 +492,8 @@ export class Store {
             this.migrateFromV32ToV33()
             this.migrateFromV33ToV34()
             this.migrateFromV34ToV35()
+            this.migrateFromV35ToV36()
+            this.ensureUsageScanParserVersion()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -493,6 +503,7 @@ export class Store {
                 if (!step) throw this.buildSchemaMismatchError(currentVersion)
                 step()
             }
+            this.ensureUsageScanParserVersion()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -502,6 +513,7 @@ export class Store {
         }
 
         this.assertRequiredTablesPresent()
+        this.ensureUsageScanParserVersion()
     }
 
     private createSchema(): void {
@@ -669,6 +681,15 @@ export class Store {
             CREATE INDEX IF NOT EXISTS idx_session_jobs_session_status_updated
                 ON session_jobs(session_id, status, updated_at DESC);
 
+            CREATE TABLE IF NOT EXISTS session_redirects (
+                old_id TEXT PRIMARY KEY,
+                new_id TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_redirects_namespace_new
+                ON session_redirects(namespace, new_id);
+
             CREATE TABLE IF NOT EXISTS usage_events (
                 session_id TEXT NOT NULL,
                 source_key TEXT NOT NULL,
@@ -697,6 +718,7 @@ export class Store {
                 session_id TEXT PRIMARY KEY,
                 message_epoch INTEGER NOT NULL DEFAULT 0,
                 last_seq INTEGER NOT NULL DEFAULT 0,
+                parser_version INTEGER NOT NULL DEFAULT 2,
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
             );
 
@@ -1092,6 +1114,7 @@ export class Store {
                 session_id TEXT PRIMARY KEY,
                 message_epoch INTEGER NOT NULL DEFAULT 0,
                 last_seq INTEGER NOT NULL DEFAULT 0,
+                parser_version INTEGER NOT NULL DEFAULT 2,
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
             );
             DELETE FROM usage_events;
@@ -1111,6 +1134,7 @@ export class Store {
                 session_id TEXT PRIMARY KEY,
                 message_epoch INTEGER NOT NULL DEFAULT 0,
                 last_seq INTEGER NOT NULL DEFAULT 0,
+                parser_version INTEGER NOT NULL DEFAULT 2,
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
             );
             DELETE FROM usage_scan_state;
@@ -1472,6 +1496,33 @@ export class Store {
         // A database that reached the tip straight from upstream never ran
         // the stream-key step, so the last step adds the column and index.
         this.ensureMessageStreamKey()
+    }
+
+    /**
+     * v35→v36: durable redirects from merged-away session ids to the surviving
+     * row, so links and peer references to a merged session keep resolving.
+     * Upstream shipped this as v34→v35.
+     */
+    private migrateFromV35ToV36(): void {
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS session_redirects (
+                old_id TEXT PRIMARY KEY,
+                new_id TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_redirects_namespace_new
+                ON session_redirects(namespace, new_id);
+        `)
+    }
+
+    private ensureUsageScanParserVersion(): void {
+        const columns = this.db.prepare('PRAGMA table_info(usage_scan_state)').all() as Array<{ name: string }>
+        if (columns.length === 0) return
+        if (!columns.some((col) => col.name === 'parser_version')) {
+            this.db.exec('ALTER TABLE usage_scan_state ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 2')
+            this.db.exec('DELETE FROM usage_scan_state')
+        }
     }
 
     private getUserVersion(): number {

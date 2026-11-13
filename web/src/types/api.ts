@@ -14,6 +14,9 @@ export type {
     AgyModelsResponse,
     AgentAvailabilityResponse,
     AgentAvailabilityEntry,
+    AgentQuotaAccount,
+    AgentQuotaBucket,
+    AgentQuotasResponse,
     AgyModelSummary,
     CodexModelsResponse,
     CodexModelSummary,
@@ -84,7 +87,9 @@ export type {
     WorkspaceUploadAbortResponse,
     WorkspaceUploadChunkResponse,
     WorkspaceUploadFinishResponse,
-    WorkspaceUploadStartResponse
+    WorkspaceUploadStartResponse,
+    UsageMachineQuotasEntry,
+    UsageQuotasResponse
 } from '@hapi/protocol/apiTypes'
 
 export type {
