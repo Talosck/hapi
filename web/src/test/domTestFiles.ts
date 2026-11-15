@@ -81,6 +81,7 @@ export const DOM_TEST_FILES = [
     'src/lib/scratchlistAttachmentFlow.test.ts',
     'src/lib/sessionExport/download.test.ts',
     'src/lib/sessionLastSeen.test.ts',
+    'src/lib/settingsTransfer.test.ts',
     'src/lib/sharePendingState.test.ts',
     'src/lib/spaRedirect.test.ts',
     'src/lib/terminal-composer.test.ts',

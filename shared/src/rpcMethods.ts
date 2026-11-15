@@ -28,6 +28,10 @@ export const RPC_METHODS = {
     StatFiles: 'statFiles',
     GetDirectoryTree: 'getDirectoryTree',
     UploadFile: 'uploadFile',
+    UploadInit: 'uploadInit',
+    UploadChunk: 'uploadChunk',
+    UploadFinalize: 'uploadFinalize',
+    UploadAbort: 'uploadAbort',
     DeleteUpload: 'deleteUpload',
     /** Open a chunked upload of a file into the session working directory. */
     StartWorkspaceUpload: 'startWorkspaceUpload',
@@ -54,6 +58,7 @@ export const RPC_METHODS = {
     ListCodexModels: 'listCodexModels',
     ListPiModelsForMachine: 'listPiModelsForMachine',
     ListCodexSessions: 'listCodexSessions',
+    ListLocalSessions: 'listLocalSessions',
     ArchiveCodexSession: 'archiveCodexSession',
     ListCursorModels: 'listCursorModels',
     ListPiModels: 'listPiModels',
