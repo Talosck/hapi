@@ -25,6 +25,7 @@ export const DOM_TEST_FILES = [
     'src/hooks/useAppBadge.test.ts',
     'src/hooks/useAppBadgePreference.test.ts',
     'src/hooks/useAppGoBack.test.ts',
+    'src/hooks/useAuthSource.test.ts',
     'src/hooks/useChatSurfaceColors.test.ts',
     'src/hooks/useCodeWrap.test.ts',
     'src/hooks/useCodexExplorationCollapse.test.ts',

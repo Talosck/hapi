@@ -408,23 +408,28 @@ describe('session row hover unpin', () => {
         await waitFor(() => expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull())
         expect(screen.getByTitle('/work/quiet')).toHaveAttribute('aria-expanded', 'false')
 
-        // The collapsed group draws the kept unread row in its own open panel
-        // instead of a separate peek list, so the row the focus moved to stays
-        // mounted while the group's collapse transition settles.
+        // A collapsed group keeps its unread row mounted in its own open
+        // panel; there is no separate peek list to look in.
         const unreadRow = document.querySelector<HTMLElement>('[data-session-row-id="unread-project-pin"]')
         expect(unreadRow).not.toBeNull()
+        const unreadPreviewButton = unreadRow!.querySelector<HTMLButtonElement>('button[data-session-scroll-anchor]')
+        expect(unreadPreviewButton).not.toBeNull()
+        // No ancestor panel of the row is folding closed, so it stays visible.
         expect(unreadRow!.closest('.collapsible-panel:not([data-open])')).toBeNull()
+        expect(unreadRow!.closest('.collapsible-panel')).toHaveAttribute('data-open')
 
-        const unreadRowButton = unreadRow!.querySelector<HTMLButtonElement>('button[data-session-scroll-anchor]')
-        expect(unreadRowButton).not.toBeNull()
-        expect(document.activeElement).toBe(unreadRowButton)
+        expect(unreadRow!.isConnected).toBe(true)
+        expect(document.activeElement).not.toBe(document.body)
+        expect(document.activeElement).toBe(unreadPreviewButton)
 
+        // The group's collapse transition must not unmount the kept row or
+        // move focus off it.
         const groupRows = unreadRow!.parentElement!.closest('[data-open], .collapsible-panel')!
         expect(groupRows).not.toBeNull()
         fireEvent.transitionEnd(groupRows)
 
         expect(document.querySelector('[data-session-row-id="unread-project-pin"]')).not.toBeNull()
-        expect(document.activeElement).toBe(unreadRowButton)
+        expect(document.activeElement).toBe(unreadPreviewButton)
     })
 
     it('moves focus to a visible fallback instead of document.body if the unpinned row disappears from the list', async () => {
