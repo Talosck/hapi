@@ -73,6 +73,7 @@ export const DOM_TEST_FILES = [
     'src/lib/file-composer.test.ts',
     'src/lib/file-markdown-preview.test.ts',
     'src/lib/i18n-context.test.ts',
+    'src/lib/lowRateTicker.test.ts',
     'src/lib/message-window-store.fixtures.test.ts',
     'src/lib/message-window-store.test.ts',
     'src/lib/queued-edit-recovery.test.ts',
