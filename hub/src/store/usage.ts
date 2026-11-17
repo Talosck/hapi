@@ -27,6 +27,14 @@ export type UsageScanState = {
 
 export const USAGE_SCAN_PARSER_VERSION = 2
 
+// Usage rows are derived history: every event can be re-derived from the
+// transcript that still lives in `messages`. The table gains a row per billed
+// message, so an unbounded hub accumulates a few hundred MB of it over years.
+// Keep a year — enough for every window the usage view reports (7d / 30d /
+// all) to stay meaningful — and drop the rest at startup.
+export const USAGE_EVENT_RETENTION_DAYS = 365
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+
 type UsageEventRow = {
     session_id: string
     source_key: string
@@ -178,6 +186,12 @@ export function recordUsageScan(
                 OR usage_scan_state.parser_version < excluded.parser_version
         `).run(sessionId, messageEpoch, lastSeq, USAGE_SCAN_PARSER_VERSION)
     })()
+}
+
+export function pruneUsageEvents(db: Database, now = Date.now()): number {
+    const cutoff = now - USAGE_EVENT_RETENTION_DAYS * MS_PER_DAY
+    const deleted = db.prepare('DELETE FROM usage_events WHERE created_at < ?').run(cutoff)
+    return deleted.changes
 }
 
 export function getUsageEvents(db: Database, sessionIds: string[]): UsageEvent[] {

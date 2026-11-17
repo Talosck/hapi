@@ -18,6 +18,7 @@ import { UserStore } from './userStore'
 import { PASSKEY_CREDENTIALS_TABLE_SQL, PasskeyStore } from './passkeyStore'
 import { TurnStore } from './turnStore'
 import { UsageStore } from './usageStore'
+import { USAGE_EVENT_RETENTION_DAYS, pruneUsageEvents } from './usage'
 import { WorkGraphStore } from './workGraphStore'
 import {
     backfillMessageContentSearchLookup,
@@ -148,6 +149,11 @@ export class Store {
         this.db.exec('PRAGMA foreign_keys = ON')
         this.db.exec('PRAGMA busy_timeout = 5000')
         this.initSchema()
+
+        const prunedUsageRows = pruneUsageEvents(this.db)
+        if (prunedUsageRows > 0) {
+            console.log(`[Store] Pruned ${prunedUsageRows} usage rows older than ${USAGE_EVENT_RETENTION_DAYS} days`)
+        }
 
         if (dbPath !== ':memory:' && !dbPath.startsWith('file::memory:')) {
             for (const path of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
