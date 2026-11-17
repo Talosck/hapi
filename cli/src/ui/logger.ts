@@ -8,7 +8,8 @@
 import chalk from 'chalk'
 import { appendFileSync } from 'fs'
 import { configuration } from '@/configuration'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { isProcessAlive } from '@/utils/process'
+import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { readRunnerState } from '@/persistence'
 
@@ -251,6 +252,67 @@ class Logger {
 
 // Will be initialized immideately on startup
 export let logger = new Logger()
+
+/**
+ * How long log files are kept. Logs are diagnostic output: every process
+ * writes its own file and nothing ever removed them, so a hub that starts a
+ * session per interaction accumulated tens of megabytes per day.
+ */
+export const DEFAULT_LOG_RETENTION_DAYS = 7
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+const LOG_FILE_PID_PATTERN = /-pid-(\d+)(?:-runner)?\.log$/
+
+export type LogPruneOptions = {
+  logsDir?: string;
+  retentionDays?: number;
+  now?: number;
+};
+
+/**
+ * Delete log files whose last write is older than the retention window.
+ * Files owned by a live process are kept: appends reopen the path, so
+ * unlinking one would only recreate it empty under the running session.
+ * Returns the number of files removed; never throws.
+ */
+export function pruneOldLogFiles(options: LogPruneOptions = {}): number {
+  const logsDir = options.logsDir ?? configuration.logsDir
+  const retentionDays = options.retentionDays ?? DEFAULT_LOG_RETENTION_DAYS
+  const now = options.now ?? Date.now()
+  const cutoff = now - retentionDays * MS_PER_DAY
+
+  let entries: string[]
+  try {
+    entries = readdirSync(logsDir)
+  } catch {
+    return 0
+  }
+
+  let removed = 0
+  for (const file of entries) {
+    if (!file.endsWith('.log')) {
+      continue
+    }
+    const path = join(logsDir, file)
+    try {
+      const stats = statSync(path)
+      if (!stats.isFile() || stats.mtimeMs >= cutoff) {
+        continue
+      }
+      // Probe liveness only for files old enough to be pruned: on Windows the
+      // probe spawns tasklist, and live sessions must keep their log file.
+      const pid = LOG_FILE_PID_PATTERN.exec(file)?.[1]
+      if (pid !== undefined && isProcessAlive(Number(pid))) {
+        continue
+      }
+      unlinkSync(path)
+      removed += 1
+    } catch {
+      // File vanished or is unreadable; nothing to clean up.
+    }
+  }
+
+  return removed
+}
 
 /**
  * Information about a log file on disk

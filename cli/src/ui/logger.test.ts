@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createTimestampForLogEntry, createTimestampForFilename } from './logger'
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createTimestampForLogEntry, createTimestampForFilename, pruneOldLogFiles } from './logger'
 
 describe('logger timestamps', () => {
     it('formats a log entry timestamp in the local timezone', () => {
@@ -34,5 +37,56 @@ describe('logger timestamps', () => {
             fractionalSecondDigits: 3,
         }).format(date)
         expect(createTimestampForLogEntry(date)).toBe(fresh)
+    })
+})
+
+describe('pruneOldLogFiles', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+
+    function makeLogsDir(files: Array<[name: string, ageDays: number]>): string {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-logs-'))
+        for (const [name, ageDays] of files) {
+            const path = join(dir, name)
+            writeFileSync(path, 'log line\n')
+            const at = new Date(Date.now() - ageDays * DAY_MS)
+            utimesSync(path, at, at)
+        }
+        return dir
+    }
+
+    it('removes expired session and runner logs, keeps fresh ones', () => {
+        const dir = makeLogsDir([
+            ['2026-01-01-00-00-00-pid-999999.log', 30],
+            ['2026-01-02-00-00-00-pid-999998-runner.log', 30],
+            ['2026-02-01-00-00-00-pid-999997.log', 0],
+        ])
+        try {
+            expect(pruneOldLogFiles({ logsDir: dir })).toBe(2)
+            expect(readdirSync(dir)).toEqual(['2026-02-01-00-00-00-pid-999997.log'])
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('keeps an expired file whose process is still running', () => {
+        // Unlinking it would only make the live writer recreate it empty.
+        const dir = makeLogsDir([[`old-pid-${process.pid}.log`, 30]])
+        try {
+            expect(pruneOldLogFiles({ logsDir: dir })).toBe(0)
+            expect(readdirSync(dir)).toHaveLength(1)
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('ignores non-log files and a missing directory', () => {
+        const dir = makeLogsDir([['notes.txt', 30]])
+        try {
+            expect(pruneOldLogFiles({ logsDir: dir })).toBe(0)
+            expect(readdirSync(dir)).toEqual(['notes.txt'])
+            expect(pruneOldLogFiles({ logsDir: join(dir, 'missing') })).toBe(0)
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
     })
 })

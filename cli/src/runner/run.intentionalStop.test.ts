@@ -40,6 +40,8 @@ vi.mock('@/ui/logger', () => ({
         debugLargeJson: (...args: unknown[]) => { if (process.env.HAPI_TEST_VERBOSE) console.log('[runner:json]', ...args) },
         warn: (...args: unknown[]) => { if (process.env.HAPI_TEST_VERBOSE) console.log('[runner:warn]', ...args) },
     },
+    DEFAULT_LOG_RETENTION_DAYS: 7,
+    pruneOldLogFiles: () => 0,
 }))
 vi.mock('@/ui/doctor', () => ({ getEnvironmentInfo: () => ({}) }))
 vi.mock('@/agent/agentAvailability', () => ({ getAgentAvailability: () => ({ available: true }), agentUnavailableMessage: () => '' }))

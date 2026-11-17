@@ -1,4 +1,5 @@
 import chalk from 'chalk'
+import { DEFAULT_LOG_RETENTION_DAYS, pruneOldLogFiles } from '@/ui/logger'
 import type { CommandDefinition, CommandContext } from './types'
 
 function parseHubArgs(args: string[]): { host?: string; port?: string } {
@@ -26,6 +27,11 @@ export const hubCommand: CommandDefinition = {
     run: async (context: CommandContext) => {
         try {
             const { host, port } = parseHubArgs(context.commandArgs)
+
+            const prunedLogs = pruneOldLogFiles()
+            if (prunedLogs > 0) {
+                console.log(`[LOGS] Removed ${prunedLogs} log files older than ${DEFAULT_LOG_RETENTION_DAYS} days`)
+            }
 
             if (host) {
                 process.env.HAPI_LISTEN_HOST = host

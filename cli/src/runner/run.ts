@@ -6,7 +6,7 @@ import { ApiClient } from '@/api/api';
 import { TrackedSession } from './types';
 import { RunnerState, Metadata } from '@/api/types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/rpcTypes';
-import { logger } from '@/ui/logger';
+import { DEFAULT_LOG_RETENTION_DAYS, logger, pruneOldLogFiles } from '@/ui/logger';
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
 import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
@@ -160,6 +160,12 @@ export function releaseRecoveredSpawnDedupe(
 }
 
 export async function startRunner(options: { workspaceRoots?: string[] } = {}): Promise<void> {
+  // One log file per process accumulates forever; drop last week's on boot.
+  const prunedLogs = pruneOldLogFiles();
+  if (prunedLogs > 0) {
+    logger.debug(`[RUNNER RUN] Removed ${prunedLogs} log files older than ${DEFAULT_LOG_RETENTION_DAYS} days`);
+  }
+
   // We don't have cleanup function at the time of server construction
   // Control flow is:
   // 1. Create promise that will resolve when shutdown is requested

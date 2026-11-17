@@ -23,7 +23,11 @@ vi.mock('@/persistence', async importOriginal => ({
     acquireRunnerLock: async () => ({}),
 }))
 vi.mock('@/ui/auth', () => ({ authAndSetupMachineIfNeeded: async () => ({ machineId: 'machine' }) }))
-vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), debugLargeJson: vi.fn(), warn: vi.fn() } }))
+vi.mock('@/ui/logger', () => ({
+    logger: { debug: vi.fn(), debugLargeJson: vi.fn(), warn: vi.fn() },
+    DEFAULT_LOG_RETENTION_DAYS: 7,
+    pruneOldLogFiles: () => 0,
+}))
 vi.mock('@/ui/doctor', () => ({ getEnvironmentInfo: () => ({}) }))
 vi.mock('@/codex/shared/registry', () => ({
     readRuntimes: mocks.readRuntimes,
