@@ -23,6 +23,7 @@ import {
     PasskeyChallengeStore
 } from './routes/passkey'
 import { createEventsRoutes } from './routes/events'
+import { createFeaturesRoutes } from './routes/features'
 import { createSessionsRoutes } from './routes/sessions'
 import { createMessagesRoutes } from './routes/messages'
 import { createPermissionsRoutes } from './routes/permissions'
@@ -219,8 +220,11 @@ function withStaticCacheHeaders(response: Response | void, logicalPath: string):
     // `serveStatic` returns void when it handed the request to the next
     // middleware instead of answering it.
     if (!response || response.status !== 200) return response;
+    // `/` serves the SPA shell, so it takes the shell policy rather than the
+    // short cache a path-less file name would otherwise get.
+    const policyPath = logicalPath === '/' ? '/index.html' : logicalPath;
     const headers = new Headers(response.headers);
-    for (const [key, value] of Object.entries(staticCacheHeaders(logicalPath))) {
+    for (const [key, value] of Object.entries(staticCacheHeaders(policyPath))) {
         headers.set(key, value);
     }
     return new Response(response.body, {
@@ -230,7 +234,46 @@ function withStaticCacheHeaders(response: Response | void, logicalPath: string):
     });
 }
 
-function createWebApp(options: {
+const COMPRESSIBLE_CONTENT_TYPE_REGEX =
+    /^\s*(?:text\/(?!event-stream(?:[;\s]|$))[^;\s]+|application\/(?:javascript|json|xml|xml-dtd|ecmascript|dart|postscript|rtf|tar|toml|vnd\.dart|vnd\.ms-fontobject|vnd\.ms-opentype|wasm|x-httpd-php|x-javascript|x-ns-proxy-autoconfig|x-sh|x-tar|x-virtualbox-hdd|x-virtualbox-ova|x-virtualbox-ovf|x-virtualbox-vbox|x-virtualbox-vdi|x-virtualbox-vhd|x-virtualbox-vmdk|x-www-form-urlencoded)|font\/(?:otf|ttf)|image\/(?:bmp|vnd\.adobe\.photoshop|vnd\.microsoft\.icon|vnd\.ms-dds|x-icon|x-ms-bmp)|message\/rfc822|model\/gltf-binary|x-shader\/x-fragment|x-shader\/x-vertex|[^;\s]+?\+(?:json|text|xml|yaml))(?:[;\s]|$)/i
+
+function isCompressibleContentType(contentType: string | null): boolean {
+    return Boolean(contentType && COMPRESSIBLE_CONTENT_TYPE_REGEX.test(contentType))
+}
+
+function withVaryAcceptEncoding(response: Response): Response {
+    const existing = response.headers.get('Vary')
+    if (
+        existing?.trim() === '*' ||
+        existing?.split(',').some((part) => part.trim().toLowerCase() === 'accept-encoding')
+    ) {
+        return response
+    }
+    const nextVary = existing ? `${existing}, Accept-Encoding` : 'Accept-Encoding'
+    try {
+        response.headers.set('Vary', nextVary)
+        return response
+    } catch {
+        const headers = new Headers(response.headers)
+        headers.set('Vary', nextVary)
+        return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers
+        })
+    }
+}
+
+function isApiOrCliPath(path: string): boolean {
+    return path === '/api' || path.startsWith('/api/') || path === '/cli' || path.startsWith('/cli/')
+}
+
+function isAssetsPath(path: string): boolean {
+    return path === '/assets' || path.startsWith('/assets/')
+}
+
+
+export function createWebApp(options: {
     getSyncEngine: () => SyncEngine | null
     getSseManager: () => SSEManager | null
     getVisibilityTracker: () => VisibilityTracker | null
@@ -239,6 +282,7 @@ function createWebApp(options: {
     vapidPublicKey: string
     corsOrigins?: string[]
     embeddedAssetMap: Map<string, EmbeddedWebAsset> | null
+    distDir?: string
     relayMode?: boolean
     officialWebUrl?: string
 }): Hono<WebAppEnv> {
@@ -260,6 +304,33 @@ function createWebApp(options: {
     app.use('/api/*', corsMiddleware)
     app.use('/cli/*', corsMiddleware)
 
+    // Gzip JSON API and Web static asset responses (HTML, JS, CSS, SVG, TTF,
+    // manifest). /cli/* stays uncompressed and /api/events uses sync-flushed
+    // compression in compressSseResponse while skipping hono/compress via
+    // Transfer-Encoding. Gated on acceptsGzip so `gzip;q=0` refusals are honored,
+    // and adds Vary: Accept-Encoding so caches never mix representations.
+    const gzipCompress = compress({ encoding: 'gzip' })
+    app.use('*', async (c, next) => {
+        if (c.req.path === '/cli' || c.req.path.startsWith('/cli/')) {
+            return next()
+        }
+        if (acceptsGzip(c.req.header('Accept-Encoding'))) {
+            await gzipCompress(c, next)
+        } else {
+            await next()
+        }
+
+        const contentEncoding = c.res.headers.get('Content-Encoding')
+        const shouldVary = contentEncoding === 'gzip' || (
+            !contentEncoding &&
+            !c.res.headers.has('Transfer-Encoding') &&
+            isCompressibleContentType(c.res.headers.get('Content-Type'))
+        )
+        if (shouldVary) {
+            c.res = withVaryAcceptEncoding(c.res)
+        }
+    })
+
     // Health check endpoint (no auth required).
     // Capabilities are additive so older clients can ignore unknown fields.
     app.get('/health', (c) => c.json({
@@ -271,27 +342,6 @@ function createWebApp(options: {
         }
     }))
 
-    // Gzip JSON API responses. Over the relay tunnel every byte is metered
-    // twice (the SNI proxy copies in both directions), and API payloads are
-    // repetitive JSON that compresses to roughly a quarter of its size.
-    //
-    // This deliberately does not touch /api/events: streamSSE sets
-    // Transfer-Encoding, which hono's compress() skips, and that stream is
-    // already gzipped by compressSseResponse with an explicit sync flush.
-    // Binary uploads/downloads are skipped too - compress() only handles
-    // content types it knows are compressible.
-    //
-    // Gated on the q-aware parser because hono's compress() matches the
-    // Accept-Encoding value by substring: `gzip;q=0` - an explicit refusal -
-    // would otherwise still get a gzip body it cannot consume.
-    const gzipCompress = compress({ encoding: 'gzip' })
-    app.use('/api/*', async (c, next) => {
-        if (acceptsGzip(c.req.header('Accept-Encoding'))) {
-            return gzipCompress(c, next)
-        }
-        return next()
-    })
-
     app.route('/cli', createCliRoutes(options.getSyncEngine))
 
     app.route('/api', createAuthRoutes(options.jwtSecret, options.store))
@@ -300,12 +350,14 @@ function createWebApp(options: {
         jwtSecret: options.jwtSecret,
         store: options.store,
         corsOrigins: () => corsOrigins,
+        hubUrl: () => configuration.publicUrl,
         challenges: new PasskeyChallengeStore(),
         native: nativePasskeyConfigFromEnv()
     }
     app.route('/api', createPasskeyLoginRoutes(passkeyDeps))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret))
+    app.route('/api', createFeaturesRoutes())
     app.route('/api', createPasskeyManagementRoutes(passkeyDeps))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
     app.route('/api', createSessionsRoutes(options.getSyncEngine))
@@ -379,7 +431,7 @@ from GitHub Pages instead of through the relay tunnel.
         }
 
         app.use('*', async (c, next) => {
-            if (c.req.path.startsWith('/api')) {
+            if (isApiOrCliPath(c.req.path)) {
                 return await next()
             }
 
@@ -387,18 +439,27 @@ from GitHub Pages instead of through the relay tunnel.
                 return await next()
             }
 
-            const asset = embeddedAssetMap.get(c.req.path)
+            const lookupPath = c.req.path === '/' ? '/index.html' : c.req.path
+            const asset = embeddedAssetMap.get(lookupPath)
             if (asset) {
                 return await serveEmbeddedAsset(asset, c.req.header('Accept-Encoding'))
+            }
+
+            if (isAssetsPath(c.req.path)) {
+                return c.notFound()
             }
 
             return await next()
         })
 
         app.get('*', async (c, next) => {
-            if (c.req.path.startsWith('/api')) {
+            if (isApiOrCliPath(c.req.path)) {
                 await next()
                 return
+            }
+
+            if (isAssetsPath(c.req.path)) {
+                return c.notFound()
             }
 
             return await serveEmbeddedAsset(indexHtmlAsset, c.req.header('Accept-Encoding'))
@@ -407,7 +468,9 @@ from GitHub Pages instead of through the relay tunnel.
         return app
     }
 
-    const { distDir, indexHtmlPath } = findWebappDistDir()
+    const { distDir, indexHtmlPath } = options.distDir
+        ? { distDir: options.distDir, indexHtmlPath: join(options.distDir, 'index.html') }
+        : findWebappDistDir()
 
     if (!existsSync(indexHtmlPath)) {
         app.get('/', (c) => {
@@ -419,28 +482,43 @@ from GitHub Pages instead of through the relay tunnel.
         return app
     }
 
+    const serveDistStatic = serveStatic({ root: distDir })
+    const serveDistSpaFallback = serveStatic({ root: distDir, path: 'index.html' })
+
     app.use('/assets/*', async (c, next) => {
-        const response = await serveStatic({ root: distDir })(c, next)
+        const response = await serveDistStatic(c, next)
         return withStaticCacheHeaders(response, c.req.path)
     })
 
     app.use('*', async (c, next) => {
-        if (c.req.path.startsWith('/api')) {
+        if (isApiOrCliPath(c.req.path)) {
             await next()
             return
         }
 
-        const response = await serveStatic({ root: distDir })(c, next)
+        if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+            await next()
+            return
+        }
+
+        const response = await serveDistStatic(c, next)
+        if (!response && !c.finalized && isAssetsPath(c.req.path)) {
+            return c.notFound()
+        }
         return withStaticCacheHeaders(response, c.req.path)
     })
 
     app.get('*', async (c, next) => {
-        if (c.req.path.startsWith('/api')) {
+        if (isApiOrCliPath(c.req.path)) {
             await next()
             return
         }
 
-        const response = await serveStatic({ root: distDir, path: 'index.html' })(c, next)
+        if (isAssetsPath(c.req.path)) {
+            return c.notFound()
+        }
+
+        const response = await serveDistSpaFallback(c, next)
         return withStaticCacheHeaders(response, '/index.html')
     })
 

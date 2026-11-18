@@ -161,8 +161,9 @@ export class AcpSdkBackend implements AgentBackend {
     private readonly sessionModelsMetadata = new Map<string, AcpSessionModelsMetadata>();
     private readonly sessionConfigOptions = new Map<string, AcpConfigOptionDescriptor[]>();
     private readonly sessionInfoRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    private initialAvailableCommands: AcpAvailableCommand[] = [];
-    private readonly sessionAvailableCommands = new Map<string, AcpAvailableCommand[]>();
+    private readonly initialAvailableCommands = new Map<string, AcpAvailableCommand>();
+    private readonly sessionAvailableCommands = new Map<string, Map<string, AcpAvailableCommand>>();
+    private availableCommandsUpdateListener: ((sessionId: string | null, commands: AcpAvailableCommand[]) => void) | null = null;
     private autoPermissionModeEnabled: boolean | null = null;
     private messageHandler: AcpMessageHandler | null = null;
     /** How many nested suppressUpdatesDuring() calls are active. */
@@ -961,14 +962,24 @@ export class AcpSdkBackend implements AgentBackend {
             return true;
         }
         const commands = this.sessionAvailableCommands.get(sessionId) ?? this.initialAvailableCommands;
-        return commands.some((entry) => entry.name === command);
+        return commands.has(command);
     }
 
-    /** Full command roster published by the agent for a session (or the initialize-level list). */
+    /**
+     * Returns the slash commands negotiated via ACP `available_commands_update`
+     * (or `initialize` / `session/new` / `session/resume` metadata) for the
+     * given session, falling back to commands advertised during `initialize`.
+     */
     getAvailableCommands(sessionId?: string | null): AcpAvailableCommand[] {
-        const commands = (sessionId ? this.sessionAvailableCommands.get(sessionId) : undefined)
-            ?? this.initialAvailableCommands;
-        return commands.map((command) => ({ ...command }));
+        const sessionCommands = sessionId ? this.sessionAvailableCommands.get(sessionId) : undefined;
+        const source = sessionCommands ?? this.initialAvailableCommands;
+        return Array.from(source.values(), (command) => ({ ...command }));
+    }
+
+    setAvailableCommandsUpdateListener(
+        listener: ((sessionId: string | null, commands: AcpAvailableCommand[]) => void) | null
+    ): void {
+        this.availableCommandsUpdateListener = listener;
     }
 
     /** Forwards ACP `usage_update` to the web status bar when no prompt is active (e.g. session resume). */
@@ -1594,7 +1605,7 @@ export class AcpSdkBackend implements AgentBackend {
         this.foregroundPromptRequests = 0;
         this.isProcessingMessage = false;
         this.sessionModelsMetadata.clear();
-        this.initialAvailableCommands = [];
+        this.initialAvailableCommands.clear();
         this.sessionAvailableCommands.clear();
         this.autoPermissionModeEnabled = null;
         this.notifyResponseComplete();
@@ -2189,26 +2200,37 @@ export class AcpSdkBackend implements AgentBackend {
                 : null;
         if (!rawCommands) return;
 
-        const byName = new Map<string, AcpAvailableCommand>();
+        const commands = new Map<string, AcpAvailableCommand>();
         for (const entry of rawCommands) {
             if (!isObject(entry)) continue;
-            const name = asString(entry.name)?.trim();
+            const rawName = asString(entry.name)?.trim() ?? '';
+            const name = rawName.startsWith('/') ? rawName.slice(1).trim() : rawName;
             if (!name) continue;
             const description = asString(entry.description)?.trim();
             const inputHint = isObject(entry.input) ? asString(entry.input.hint)?.trim() : undefined;
-            byName.set(name, {
+            commands.set(name, {
                 name,
                 ...(description ? { description } : {}),
                 ...(inputHint ? { inputHint } : {})
             });
         }
-        const commands = [...byName.values()];
         if (sessionId) {
             this.sessionAvailableCommands.set(sessionId, commands);
+            this.availableCommandsUpdateListener?.(
+                sessionId,
+                Array.from(commands.values(), (command) => ({ ...command }))
+            );
             return;
         }
 
-        this.initialAvailableCommands = commands;
+        this.initialAvailableCommands.clear();
+        for (const [name, command] of commands) {
+            this.initialAvailableCommands.set(name, command);
+        }
+        this.availableCommandsUpdateListener?.(
+            null,
+            Array.from(commands.values(), (command) => ({ ...command }))
+        );
     }
 
     private captureSessionConfigOptions(sessionId: string, response: unknown): void {
