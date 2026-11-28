@@ -46,9 +46,12 @@ import {
     moveUninvokedMessages,
     copyMessageToSession as copyStoredMessageToSession,
     copyMessagesToSession as copyStoredMessagesToSession,
+    addMessageSweepingLiveSnapshots,
+    deleteLiveTextSnapshots,
     getAllMessages,
     getEncodedMessageRows,
     getMessagesAfterSeq,
+    getMaxSeq,
     getMinSeq,
     getMessageSeqById,
     getMessageById,
@@ -59,6 +62,7 @@ import {
     type LocalMessageState,
     type MessagePosition,
     type UpsertToolCallResult,
+    type AddMessageSweepResult,
 } from './messages'
 import {
     hasPotentiallyIncompleteMessageContent,
@@ -81,6 +85,19 @@ export class MessageStore {
 
     addMessage(sessionId: string, content: unknown, localId?: string, scheduledAt?: number | null, createdAt?: number): StoredMessage {
         return addMessage(this.db, sessionId, content, localId, scheduledAt, createdAt)
+    }
+    addMessageSweepingLiveSnapshots(
+        sessionId: string,
+        content: unknown,
+        localId?: string,
+        scheduledAt?: number | null,
+        createdAt?: number
+    ): AddMessageSweepResult {
+        return addMessageSweepingLiveSnapshots(this.db, sessionId, content, localId, scheduledAt, createdAt)
+    }
+
+    deleteLiveTextSnapshots(sessionId: string, streamId: string, keepMessageId?: string): number {
+        return deleteLiveTextSnapshots(this.db, sessionId, streamId, keepMessageId)
     }
 
     upsertToolCallMessage(sessionId: string, content: unknown, callId: string, localId?: string, createdAt?: number): UpsertToolCallResult {
@@ -134,6 +151,10 @@ export class MessageStore {
 
     getMessagesAfterSeq(sessionId: string, afterSeq: number): StoredMessage[] {
         return getMessagesAfterSeq(this.db, sessionId, afterSeq)
+    }
+
+    getMaxSeq(sessionId: string): number {
+        return getMaxSeq(this.db, sessionId)
     }
 
     getMinSeq(sessionId: string): number | null {
@@ -339,8 +360,9 @@ export class MessageStore {
             localId?: string | null
             createdAt?: number
             invokedAt?: number | null
-        }> = []
+        }> = [],
+        upToSeq?: number
     ): { deleted: number; inserted: number; epoch: number } {
-        return truncateMessagesFromLocalId(this.db, sessionId, localId, replacement)
+        return truncateMessagesFromLocalId(this.db, sessionId, localId, replacement, upToSeq)
     }
 }

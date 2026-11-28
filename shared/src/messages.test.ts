@@ -12,6 +12,9 @@ import {
     getAgyTaskLogId,
     getLiveReasoningStreamId,
     getMessageStreamKey,
+    getTextLiveStreamId,
+    getTextSnapshotStreamId,
+    getTextStreamId,
     getReasoningStreamId,
     getToolCallId,
     isRedundantGoalStatusEventContent,
@@ -1008,58 +1011,6 @@ describe('reasoning stream identity', () => {
     })
 })
 
-describe('message stream key', () => {
-    function agentContent(data: Record<string, unknown>) {
-        return {
-            role: 'agent',
-            content: {
-                type: AGENT_MESSAGE_PAYLOAD_TYPE,
-                data
-            }
-        }
-    }
-    test('keys a reasoning snapshot by its stream id', () => {
-        expect(getMessageStreamKey(agentContent({ type: 'reasoning', message: 'thinking', id: 'stream-1' })))
-            .toBe('reasoning:stream-1')
-    })
-
-    test('keys a text snapshot by its stream id', () => {
-        expect(getMessageStreamKey(agentContent({ type: 'message', message: 'answer', id: 'stream-1' })))
-            .toBe('text:stream-1')
-    })
-
-    test('keys a tool call by its call id', () => {
-        expect(getMessageStreamKey(agentContent({ type: 'tool-call', name: 'Bash', callId: 'call-1' })))
-            .toBe('tool-call:call-1')
-    })
-
-    test('keys a tool call result apart from the tool call it belongs to', () => {
-        // The web renders the call and its result as two separate blocks, so
-        // they must not collapse into one another.
-        expect(getMessageStreamKey(agentContent({ type: 'tool-call-result', callId: 'call-1' })))
-            .toBe('tool-call-result:call-1')
-    })
-
-    test('gives the same key to every snapshot of one stream', () => {
-        const keys = ['a', 'ab', 'abc'].map((text) =>
-            getMessageStreamKey(agentContent({ type: 'reasoning', message: text, id: 'stream-1' })))
-        expect(new Set(keys).size).toBe(1)
-    })
-
-    test.each([
-        ['a user-role envelope', { role: 'user', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: 'stream-1' } } }],
-        ['a different payload type', { role: 'agent', content: { type: 'event', data: { type: 'reasoning', id: 'stream-1' } } }],
-        ['a token count', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'token_count' } } }],
-        ['a text message without an id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'answer' } } }],
-        ['a tool call without a call id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'tool-call', name: 'Bash' } } }],
-        ['a blank id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: '   ' } } }],
-        ['a non-string id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: 7 } } }],
-        ['a non-object value', 'reasoning']
-    ])('returns null for %s', (_label, value) => {
-        expect(getMessageStreamKey(value)).toBeNull()
-    })
-})
-
 describe('tool-call identity', () => {
     function toolCallContent(overrides: Record<string, unknown> = {}, type = 'tool-call') {
         return {
@@ -1124,5 +1075,122 @@ describe('hasConversationMessageContent', () => {
         { role: 'agent', content: { type: 'codex', data: { type: 'error', message: 'Launch failed' } } },
     ])('rejects bookkeeping and empty content: %j', (content) => {
         expect(hasConversationMessageContent(content)).toBe(false)
+    })
+})
+
+describe('text stream identity', () => {
+    function textContent(overrides: Record<string, unknown> = {}) {
+        return {
+            role: 'agent',
+            content: {
+                type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                data: { type: 'message', message: 'answer', id: 'text-stream-1', ...overrides }
+            }
+        }
+    }
+
+    test('reads the stream id from a live snapshot', () => {
+        const live = textContent({ streamSnapshot: true, live: true })
+        expect(getTextStreamId(live)).toBe('text-stream-1')
+        expect(getTextLiveStreamId(live)).toBe('text-stream-1')
+        expect(getTextSnapshotStreamId(live)).toBe('text-stream-1')
+    })
+
+    test('treats a settled text message as part of the stream but not as live', () => {
+        const settled = textContent({ streamSnapshot: true })
+        expect(getTextStreamId(settled)).toBe('text-stream-1')
+        expect(getTextLiveStreamId(settled)).toBeNull()
+        expect(getTextSnapshotStreamId(settled)).toBe('text-stream-1')
+    })
+
+    test('a snapshot-marked row without the live marker still groups by stream (backfill shape)', () => {
+        // Rows written before the hub learned to sweep text streams: the wire
+        // carried streamSnapshot but never live, so only the snapshot reader
+        // can recognise them as members of a stream.
+        const legacy = textContent({ streamSnapshot: true })
+        expect(getTextSnapshotStreamId(legacy)).toBe('text-stream-1')
+        expect(getTextLiveStreamId(legacy)).toBeNull()
+    })
+
+    test('an id-less text message never reads as a stream', () => {
+        const plain = { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'answer' } } }
+        expect(getTextStreamId(plain)).toBeNull()
+        expect(getTextLiveStreamId(plain)).toBeNull()
+        expect(getTextSnapshotStreamId(plain)).toBeNull()
+    })
+
+    test('an id-bearing text message without the snapshot marker is not a backfill candidate', () => {
+        const noMarker = textContent()
+        expect(getTextStreamId(noMarker)).toBe('text-stream-1')
+        expect(getTextSnapshotStreamId(noMarker)).toBeNull()
+    })
+
+    test('does not treat a non-boolean live marker as live', () => {
+        expect(getTextLiveStreamId(textContent({ streamSnapshot: true, live: 'yes' }))).toBeNull()
+    })
+
+    test.each([
+        ['a user-role envelope', { role: 'user', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'hi', id: 's', streamSnapshot: true } } }],
+        ['a different payload type', { role: 'agent', content: { type: 'event', data: { type: 'message', message: 'hi', id: 's', streamSnapshot: true } } }],
+        ['a different data type', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', message: 'hi', id: 's', streamSnapshot: true } } }],
+        ['a blank id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'hi', id: '   ', streamSnapshot: true } } }],
+        ['a non-string id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'hi', id: 7, streamSnapshot: true } } }],
+        ['a non-object value', 'text']
+    ])('returns null for %s', (_label, value) => {
+        expect(getTextStreamId(value)).toBeNull()
+        expect(getTextLiveStreamId(value)).toBeNull()
+        expect(getTextSnapshotStreamId(value)).toBeNull()
+    })
+})
+
+describe('message stream key', () => {
+    function agentContent(data: Record<string, unknown>) {
+        return {
+            role: 'agent',
+            content: {
+                type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                data
+            }
+        }
+    }
+    test('keys a reasoning snapshot by its stream id', () => {
+        expect(getMessageStreamKey(agentContent({ type: 'reasoning', message: 'thinking', id: 'stream-1' })))
+            .toBe('reasoning:stream-1')
+    })
+
+    test('keys a text snapshot by its stream id', () => {
+        expect(getMessageStreamKey(agentContent({ type: 'message', message: 'answer', id: 'stream-1' })))
+            .toBe('text:stream-1')
+    })
+
+    test('keys a tool call by its call id', () => {
+        expect(getMessageStreamKey(agentContent({ type: 'tool-call', name: 'Bash', callId: 'call-1' })))
+            .toBe('tool-call:call-1')
+    })
+
+    test('keys a tool call result apart from the tool call it belongs to', () => {
+        // The web renders the call and its result as two separate blocks, so
+        // they must not collapse into one another.
+        expect(getMessageStreamKey(agentContent({ type: 'tool-call-result', callId: 'call-1' })))
+            .toBe('tool-call-result:call-1')
+    })
+
+    test('gives the same key to every snapshot of one stream', () => {
+        const keys = ['a', 'ab', 'abc'].map((text) =>
+            getMessageStreamKey(agentContent({ type: 'reasoning', message: text, id: 'stream-1' })))
+        expect(new Set(keys).size).toBe(1)
+    })
+
+    test.each([
+        ['a user-role envelope', { role: 'user', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: 'stream-1' } } }],
+        ['a different payload type', { role: 'agent', content: { type: 'event', data: { type: 'reasoning', id: 'stream-1' } } }],
+        ['a token count', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'token_count' } } }],
+        ['a text message without an id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'answer' } } }],
+        ['a tool call without a call id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'tool-call', name: 'Bash' } } }],
+        ['a blank id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: '   ' } } }],
+        ['a non-string id', { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', id: 7 } } }],
+        ['a non-object value', 'reasoning']
+    ])('returns null for %s', (_label, value) => {
+        expect(getMessageStreamKey(value)).toBeNull()
     })
 })

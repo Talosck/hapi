@@ -85,6 +85,7 @@ export const toolViewRegistry: Record<string, ToolViewComponent> = {
     update_plan: UpdatePlanView,
     plan_document: PlanDocumentView,
     CodexDiff: CodexDiffCompactView,
+    CodexPatch: CodexPatchView,
     CodexAgent: CodexAgentView,
     spawn_agent: CodexAgentView,
     send_input: CodexAgentView,

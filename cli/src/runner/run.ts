@@ -905,6 +905,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           detached: true,  // Sessions stay alive when runner stops
           stdio: ['ignore', 'pipe', 'pipe'],  // Capture stdout/stderr for debugging
           env: {
+            // Make JSC collect earlier so idle wrappers keep a lower heap
+            // high-water mark. Placed before process.env so users can override it.
+            BUN_JSC_forceRAMSize: String(256 * 1024 * 1024),
             ...process.env,
             ...extraEnv
           }
@@ -2302,6 +2305,11 @@ export function buildCliArgs(
   // Message-level Fork current for Claude: must follow --resume.
   if (options.forkSession && agentCommand === 'claude') {
     args.push('--fork-session');
+  }
+  // Fork at a message / rewind: native resume-time truncation (v2.1.223+).
+  // resume-session-at alone truncates unconditionally.
+  if (agentCommand === 'claude' && options.resumeSessionAt) {
+    args.push('--resume-session-at', options.resumeSessionAt);
   }
   const startingMode = options.startingMode || 'remote';
   // Codex shares one engine; Runner owns the wrapper, not a remote mode.

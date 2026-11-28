@@ -18,6 +18,9 @@ import type { SessionEndReason } from '@hapi/protocol'
 import type { AccessErrorReason, AccessResult } from './types'
 import { getConfiguration } from '../../../configuration'
 import { stripExternalRefsWhenAwarenessDisabled, externalRefsInMetadataValid } from '../../../sync/externalRefsPolicy'
+import { cliMetadataWaitingValid } from '../../../sync/waitingMetadataPolicy'
+
+export { cliMetadataWaitingValid }
 
 function gateExternalRefs(metadata: unknown): unknown {
     let awarenessEnabled = false
@@ -86,6 +89,7 @@ const updateStateSchema = z.object({
 // Hub-only merge/clear/title links. CLI update-metadata must not forge or erase them
 // (same strip/restore as supersededBySessionId — see sessionHandlers.test.ts).
 const HUB_OWNED_METADATA_KEYS = [
+    'codexImportedAt',
     'opencodeRewind',
     'supersededBySessionId',
     'opencodeClearOperation',
@@ -95,7 +99,8 @@ const HUB_OWNED_METADATA_KEYS = [
     'jobsAcceptedFromSessionIds',
     'jobsTransferredToSessionId',
     'jobKeyRedirects',
-    'promptTitle'
+    'promptTitle',
+    'translateInput'
 ] as const
 
 function preserveHubOwnedMetadata(incoming: unknown, current: unknown): unknown {
@@ -212,7 +217,7 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         const callId = getToolCallId(content)
         const stored = callId !== null && !wasStored
             ? store.messages.upsertToolCallMessage(sid, content, callId, localId, createdAt)
-            : { message: store.messages.addMessage(sid, content, localId, undefined, createdAt), updated: false }
+            : store.messages.addMessageSweepingLiveSnapshots(sid, content, localId, undefined, createdAt)
         const msg = stored.message
         // A merged row keeps its first snapshot's createdAt for stable
         // ordering, but derived todo/team versions must strictly advance
@@ -228,6 +233,17 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         // The durable row already exists; replay must not be mistaken for
         // fresh agent progress or trigger another round of UI updates.
         if (wasStored) return
+
+        // A reasoning stream arrives as a series of growing snapshots under one
+        // stable id, so a stream should cost one row rather than one per
+        // interval. The addMessageSweepingLiveSnapshots call above already
+        // retired the earlier live snapshots of the incoming message's own
+        // reasoning/text streams in the same transaction (INSERT first, then
+        // DELETE — a crash rolls back both, so the stream never loses its
+        // newest row). Tool-call content never carries a stream id, so the
+        // upsert branch needs no sweep. Only rows marked live are eligible;
+        // the settled message that closes a stream survives and also sweeps
+        // up its own leftovers.
 
         // tiann/hapi#1820: every stored message proves the agent is doing
         // something, so it refreshes the keepalive-idle clock. Only human
@@ -344,6 +360,10 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
 
         const gatedMetadata = gateExternalRefs(metadata)
         if (!externalRefsInMetadataValid(gatedMetadata)) {
+            cb({ result: 'error' })
+            return
+        }
+        if (!cliMetadataWaitingValid(gatedMetadata)) {
             cb({ result: 'error' })
             return
         }

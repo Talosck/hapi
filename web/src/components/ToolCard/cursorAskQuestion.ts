@@ -58,7 +58,7 @@ export function parseCursorAskQuestionInput(input: unknown): { questions: AskUse
             multiSelect,
             // Cursor's question payload carries no required information.
             required: true,
-            allowFreeText: true
+            allowFreeText: false
         })
     }
 

@@ -3,6 +3,7 @@ import type {
     CopilotAgentMode,
     DecryptedMessage as ProtocolDecryptedMessage,
     Machine,
+    Metadata,
     RunnerState,
     Session,
     SessionSummary,
@@ -83,6 +84,7 @@ export type {
     SessionContentMatch,
     SessionContentMatchesResponse,
     SessionTitleSuggestionResponse,
+    ScratchlistSessionIdsResponse,
     SessionsResponse,
     SessionPrompt,
     SessionPromptsResponse,
@@ -163,6 +165,7 @@ export type SessionMetadataSummary = {
     conversationHistoryIndexes?: Record<string, number>
     conversationHistoryTurns?: Record<string, string>
     conversationHistoryEntryIds?: Record<string, string>
+    claudeRewind?: Metadata['claudeRewind']
     conversationHistoryDiverged?: boolean
     worktree?: WorktreeMetadata
 }
@@ -371,6 +374,45 @@ export type ClaudeImportResult = {
 export type ClaudeImportSessionsResponse = {
     success: boolean
     results: ClaudeImportResult[]
+    machineId?: string
+    error?: string
+}
+
+export type CursorLocalSessionSummary = {
+    id: string
+    title: string
+    lastUserMessage?: string | null
+    cwd?: string | null
+    file: string
+    modifiedAt: number
+    messageCount?: number
+    hapiSessionId?: string
+    sourceFormat?: string | null
+    sizeBytes?: number | null
+}
+
+export type CursorLocalSessionsResponse = {
+    success: true
+    sessions: CursorLocalSessionSummary[]
+    machineId: string
+} | {
+    success: false
+    error: string
+    sessions: []
+    machineId?: string
+}
+
+export type CursorImportResult = {
+    cursorSessionId: string
+    hapiSessionId?: string
+    action?: 'created' | 'updated' | 'unchanged'
+    appended?: number
+    error?: { code: string; message: string }
+}
+
+export type CursorImportSessionsResponse = {
+    success: boolean
+    results: CursorImportResult[]
     machineId?: string
     error?: string
 }
